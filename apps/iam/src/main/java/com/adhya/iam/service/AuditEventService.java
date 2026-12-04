@@ -4,7 +4,6 @@ import com.adhya.iam.domain.IamAuditEvent;
 import com.adhya.iam.repository.IamAuditEventRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -25,11 +24,10 @@ public class AuditEventService {
                        String targetId, String requestId, String ipAddress,
                        String userAgent, Map<String, String> safeMetadata) {
         try {
-            IamAuditEvent event = new IamAuditEvent();
-            // Construct through persistence factory to keep audit rows immutable to callers.
-            repository.save(IamAuditEventFactory.create(actorId, eventType, outcome, targetType,
-                targetId, requestId, ipAddress, userAgent,
-                objectMapper.writeValueAsString(safeMetadata == null ? Map.of() : safeMetadata)));
+            String metadataJson = objectMapper.writeValueAsString(
+                safeMetadata == null ? Map.of() : safeMetadata);
+            repository.save(new IamAuditEvent(actorId, eventType, outcome, targetType,
+                targetId, requestId, ipAddress, userAgent, metadataJson));
         } catch (JsonProcessingException exception) {
             throw new IllegalArgumentException("Audit metadata could not be serialized", exception);
         }

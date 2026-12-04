@@ -1,5 +1,6 @@
 package com.adhya.iam.domain;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -19,19 +20,19 @@ public class IamAuditEvent {
     @Column(name = "target_type", length = 80) private String targetType;
     @Column(name = "target_id", length = 128) private String targetId;
     @Column(name = "request_id", length = 128) private String requestId;
-    @Column(name = "ip_address", columnDefinition = "inet") private String ipAddress;
+    @Column(name = "ip_address", length = 45) private String ipAddress;
     @Column(name = "user_agent", length = 512) private String userAgent;
     @Column(name = "occurred_at", nullable = false) private Instant occurredAt;
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(nullable = false, columnDefinition = "jsonb")
-    private String metadata;
+    private JsonNode metadata;
 
     protected IamAuditEvent() {
     }
 
     public IamAuditEvent(UUID actorUserId, String eventType, String outcome,
                          String targetType, String targetId, String requestId,
-                         String ipAddress, String userAgent, String metadata) {
+                         String ipAddress, String userAgent, JsonNode metadata) {
         this.id = UUID.randomUUID();
         this.actorUserId = actorUserId;
         this.eventType = eventType;

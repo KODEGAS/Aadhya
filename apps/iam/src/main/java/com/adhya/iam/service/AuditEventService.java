@@ -2,7 +2,6 @@ package com.adhya.iam.service;
 
 import com.adhya.iam.domain.IamAuditEvent;
 import com.adhya.iam.repository.IamAuditEventRepository;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Map;
 import java.util.UUID;
@@ -23,13 +22,8 @@ public class AuditEventService {
     public void record(UUID actorId, String eventType, String outcome, String targetType,
                        String targetId, String requestId, String ipAddress,
                        String userAgent, Map<String, String> safeMetadata) {
-        try {
-            String metadataJson = objectMapper.writeValueAsString(
-                safeMetadata == null ? Map.of() : safeMetadata);
-            repository.save(new IamAuditEvent(actorId, eventType, outcome, targetType,
-                targetId, requestId, ipAddress, userAgent, metadataJson));
-        } catch (JsonProcessingException exception) {
-            throw new IllegalArgumentException("Audit metadata could not be serialized", exception);
-        }
+        var metadata = objectMapper.valueToTree(safeMetadata == null ? Map.of() : safeMetadata);
+        repository.save(new IamAuditEvent(actorId, eventType, outcome, targetType,
+            targetId, requestId, ipAddress, userAgent, metadata));
     }
 }

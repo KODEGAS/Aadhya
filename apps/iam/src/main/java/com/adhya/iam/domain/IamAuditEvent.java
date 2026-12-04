@@ -6,6 +6,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "iam_audit_events")
@@ -20,7 +22,9 @@ public class IamAuditEvent {
     @Column(name = "ip_address", columnDefinition = "inet") private String ipAddress;
     @Column(name = "user_agent", length = 512) private String userAgent;
     @Column(name = "occurred_at", nullable = false) private Instant occurredAt;
-    @Column(nullable = false, columnDefinition = "jsonb") private String metadata;
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(nullable = false, columnDefinition = "jsonb")
+    private String metadata;
 
     protected IamAuditEvent() {
     }

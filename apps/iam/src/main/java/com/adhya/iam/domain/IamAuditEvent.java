@@ -21,7 +21,26 @@ public class IamAuditEvent {
     @Column(name = "user_agent", length = 512) private String userAgent;
     @Column(name = "occurred_at", nullable = false) private Instant occurredAt;
     @Column(nullable = false, columnDefinition = "jsonb") private String metadata;
-    protected IamAuditEvent() {}
+
+    protected IamAuditEvent() {
+    }
+
+    public IamAuditEvent(UUID actorUserId, String eventType, String outcome,
+                         String targetType, String targetId, String requestId,
+                         String ipAddress, String userAgent, String metadata) {
+        this.id = UUID.randomUUID();
+        this.actorUserId = actorUserId;
+        this.eventType = eventType;
+        this.outcome = outcome;
+        this.targetType = targetType;
+        this.targetId = targetId;
+        this.requestId = requestId;
+        this.ipAddress = ipAddress;
+        this.userAgent = userAgent;
+        this.occurredAt = Instant.now();
+        this.metadata = metadata;
+    }
+
     public UUID getId() { return id; }
     public UUID getActorUserId() { return actorUserId; }
     public String getEventType() { return eventType; }

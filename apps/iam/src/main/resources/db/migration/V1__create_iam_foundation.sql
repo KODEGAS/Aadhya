@@ -53,7 +53,7 @@ CREATE TABLE iam_sessions (
     expires_at TIMESTAMPTZ NOT NULL,
     revoked_at TIMESTAMPTZ,
     revoke_reason VARCHAR(80),
-    ip_address INET,
+    ip_address VARCHAR(45),
     user_agent VARCHAR(512),
     CONSTRAINT ck_iam_sessions_expiry CHECK (expires_at > created_at)
 );
@@ -86,7 +86,7 @@ CREATE TABLE iam_audit_events (
     target_type VARCHAR(80),
     target_id VARCHAR(128),
     request_id VARCHAR(128),
-    ip_address INET,
+    ip_address VARCHAR(45),
     user_agent VARCHAR(512),
     occurred_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     metadata JSONB NOT NULL DEFAULT '{}'::jsonb

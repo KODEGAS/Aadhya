@@ -36,8 +36,8 @@ flowchart LR
     Mother["Mother / Caregiver"]
     Doctor["Doctor / Healthcare Provider"]
     Staff["Clinic Staff"]
-    Admin["System Administrator"]
-    Identity["OAuth2 / OIDC Identity Provider"]
+    Admin["System Administrator"]\n    Midwife["Midwife"]
+    Identity["Custom Spring Boot IAM"]
     LLM["External / Isolated LLM API"]
     subgraph A["ADHYA"]
         Web["Next.js Web Application"]
@@ -51,14 +51,14 @@ flowchart LR
     Mother -->|HTTPS| Web
     Doctor -->|HTTPS| Web
     Staff -->|HTTPS| Web
-    Admin -->|HTTPS| Web
+    Admin -->|HTTPS| Web\n    Midwife -->|HTTPS| Web
     Web --> Gateway
     Gateway --> Core
     Core --> Data
     Core --> Events
     Events --> Audit
     Core --> Audit
-    Gateway -. Authentication .-> Identity
+    Gateway -. JWT validation / JWKS .-> Identity\n    Identity -->|OAuth2 / OIDC tokens| Web
     Core --> AI
     AI -->|Filtered context| LLM
     AI --> Audit
@@ -69,7 +69,7 @@ flowchart LR
 ```mermaid
 flowchart TB
     UI["Next.js / TypeScript"] --> APIM["WSO2 API Manager"]
-    APIM --> OIDC["OAuth2 / OIDC"]
+    APIM --> IAM["Custom Spring Boot IAM"]\n    IAM --> OIDC["OAuth2 / OIDC + JWT"]
     APIM --> RBAC["RBAC + Object Authorization"]
     APIM --> Registration["Registration & OPD"]
     APIM --> Maternal["Maternal Care"]

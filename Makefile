@@ -1,4 +1,4 @@
-.PHONY: help validate lint-md test build run compose-config db-up db-down db-logs db-ps db-shell \
+.PHONY: help validate lint-md test build run iam-build iam-test iam-run compose-config db-up db-down db-logs db-ps db-shell \
         siddhi-up siddhi-down wso2-up wso2-down fhir-up fhir-down openchoreo-up openchoreo-down \
         platform-up platform-down
 
@@ -7,7 +7,7 @@ help:
 	@echo "  make validate         - Run foundation validation, markdownlint, and Go test suite"
 	@echo "  make test             - Run all Go unit and integration tests"
 	@echo "  make build            - Build Go clinical backend binary (bin/server)"
-	@echo "  make run              - Run Go clinical backend service locally"
+	@echo "  make run              - Run Go clinical backend service locally"\n\t@echo "  make iam-build        - Package Spring Boot IAM service"\n\t@echo "  make iam-test         - Run Spring Boot IAM tests"\n\t@echo "  make iam-run          - Run Spring Boot IAM service (requires IAM_DB_* variables)"
 	@echo "  make lint-md          - Run markdownlint on all documentation and Markdown files"
 	@echo "  make compose-config   - Validate docker-compose.yml configuration"
 	@echo ""
@@ -21,8 +21,8 @@ help:
 	@echo "Platform Subsystems (Feature Preview Compose Profiles):"
 	@echo "  make siddhi-up        - Start Siddhi CEP Stream Processor (port 8006, 9091) [F13 Preview]"
 	@echo "  make siddhi-down      - Stop Siddhi CEP Stream Processor"
-	@echo "  make wso2-up          - Start WSO2 API Manager & Identity Server (9443, 9444) [F14 Preview]"
-	@echo "  make wso2-down        - Stop WSO2 AM and IS"
+	@echo "  make wso2-up          - Start WSO2 API Manager gateway only [F14 Preview]"
+	@echo "  make wso2-down        - Stop WSO2 API Manager gateway"
 	@echo "  make fhir-up          - Start WSO2 FHIR (8290) and HAPI FHIR (8080, adhya_fhir DB) [F12 Preview]"
 	@echo "  make fhir-down        - Stop FHIR services"
 	@echo "  make openchoreo-up    - Start OpenChoreo / Choreo Connect Router (9095) [F17 Preview]"

@@ -1,0 +1,35 @@
+server:
+  port: ${SERVER_PORT:8081}
+  shutdown: graceful
+spring:
+  application:
+    name: maternal-clinical
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+  datasource:
+    url: ${MATERNAL_DB_URL:jdbc:postgresql://localhost:5433/adhya_maternal}
+    username: ${MATERNAL_DB_USER:adhya_maternal}
+    password: ${MATERNAL_DB_PASSWORD:local-dev-only}
+  flyway:
+    enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${IAM_ISSUER_URI}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+maternal:
+  fhir-base-url: ${FHIR_BASE_URL:http://localhost:9090/fhir/r4}
+  opd-identifier-system: ${OPD_IDENTIFIER_SYSTEM}
+  jwt-audience: ${IAM_JWT_AUDIENCE}
+  jwt-roles-claim: ${IAM_ROLES_CLAIM:roles}
+  jwt-clinics-claim: ${IAM_CLINICS_CLAIM:clinic_ids}

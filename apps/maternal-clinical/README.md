@@ -1,10 +1,22 @@
 # Maternal Clinical Service
 
-The maternal clinical service will provide maternal-care APIs and call WSO2 FHIR Server as the canonical FHIR R4 store. The planned first slice registers and retrieves clinic-scoped mother `Patient` resources; it does not implement pregnancy workflows or mother self-service access.
+This Java 21 / Spring Boot service implements the first clinic-scoped mother Patient slice:
 
-- **Runtime:** Java 21, Spring Boot 3.
-- **FHIR client:** HAPI FHIR R4 client calling the private WSO2 FHIR Server endpoint. HAPI is a client library here, not a server.
-- **Ownership:** FHIR owns Patient demographics and clinical facts. The service database may own OPD sequence/idempotency metadata and an event outbox, but not a second editable patient record.
-- **Security:** Validate IAM-issued JWTs and enforce role plus clinic scope in this service. The exact IAM claims must be agreed with the IAM owner before end-to-end integration.
+- `POST /api/v1/mothers` creates a FHIR R4 Patient and returns its FHIR logical ID and OPD identifier.
+- `GET /api/v1/mothers/{fhirPatientId}` reads the canonical Patient only when the caller has its clinic scope.
 
-See [the implementation plan](../../docs/architecture/maternal-clinical-implementation-plan.md) and [ADR-0002](../../docs/architecture/ADR/ADR-0002-wso2-fhir-server.md). The API is not production-ready until the IAM contract, Organization resources, and OPD identifier system are approved.
+## Data ownership
+
+WSO2 FHIR Server v2.2.0 is the canonical Patient store. The service uses HAPI FHIR 8.6 as an R4 REST client, not as a server. The service's own PostgreSQL database stores annual OPD sequence state, hashed idempotency keys, request digests, FHIR Patient logical IDs, command state, and audit events. It does not store a second editable copy of Patient demographics.
+
+## Local prerequisites
+
+1. Copy `.env.example` to `.env` and set local secrets.
+2. Start the WSO2 FHIR store: `make fhir-up`.
+3. Start the maternal operational database: `make maternal-db-up`.
+4. Configure `IAM_ISSUER_URI`, `IAM_JWT_AUDIENCE`, `IAM_ROLES_CLAIM`, `IAM_CLINICS_CLAIM`, and `OPD_IDENTIFIER_SYSTEM` from the approved IAM and clinic contracts. The application does not load `.env` itself; export the values in your shell (for example, `set -a; . ./.env; set +a`).
+5. Run `mvn -f apps/maternal-clinical/pom.xml spring-boot:run`.
+
+The service fails closed when its issuer, audience, role/scope claims, or OPD system are absent. PR #50 is an IAM foundation and does not yet provide OAuth2/OIDC JWT issuance, so end-to-end authentication remains blocked on the IAM owner's follow-up. Do not use mock tokens or expose the endpoints without that contract. Local FHIR Organizations must be pre-provisioned, and the OPD identifier system URI must be approved before registration is enabled.
+
+The FHIR resource mapping is in [maternal-patient-mapping.md](../../contracts/fhir/maternal-patient-mapping.md), the API is in [maternal-clinical-v1.yaml](../../contracts/openapi/maternal-clinical-v1.yaml), and the work plan is in [maternal-clinical-implementation-plan.md](../../docs/architecture/maternal-clinical-implementation-plan.md).

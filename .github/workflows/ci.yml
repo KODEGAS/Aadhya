@@ -10,6 +10,23 @@ permissions:
   contents: read
 
 jobs:
+  maternal-clinical-build:
+    name: Maternal clinical compile
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Compile maternal clinical service
+        run: mvn -B -f apps/maternal-clinical/pom.xml -DskipTests compile
+
   repository-validation:
     name: Repository validation
     runs-on: ubuntu-latest

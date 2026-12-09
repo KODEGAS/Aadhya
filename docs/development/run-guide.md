@@ -13,6 +13,8 @@ Ensure the following tools are installed on your workstation:
 | **Git** | 2.38+ | Source control |
 | **Docker Engine & Docker Compose** | 24.0+ (Compose v2) | Container runtime and local service orchestration |
 | **Make** | 3.81+ | Automated command execution via Makefile |
+| **Java** | 21 | Maternal clinical service runtime |
+| **Maven** | 3.9+ | Build and run the maternal clinical service |
 
 ---
 
@@ -73,6 +75,10 @@ To prevent F01 from absorbing responsibilities belonging to later deliverables, 
 * **F13 Event Processing & Alerts (Preview Profile `siddhi`):**
   * Siddhi Stream Processor (`adhya-siddhi`) for in-memory CEP rule prototyping.
   * *Broker integration, persistent event streaming, and validated alert handlers belong to F13.*
+* **Maternal Clinical Service (F03/F12):**
+  * Spring Boot service at `apps/maternal-clinical` calls WSO2 FHIR Server for Patient resources.
+  * Its operational database is separate from FHIR and stores only OPD sequence, idempotency, command, and audit metadata.
+  * JWT issuer, audience, roles, and clinic scope must match the approved IAM contract before running the service.
 * **F14 API Gateway & IAM (Preview Profile `wso2`):**
   * WSO2 API Manager (`adhya-wso2-apim`) & WSO2 Identity Server (`adhya-wso2-is`).
   * In this local preview, WSO2 services run in evaluation mode using self-contained embedded storage.
@@ -91,11 +97,12 @@ To prevent F01 from absorbing responsibilities belonging to later deliverables, 
 | **WSO2 Identity Server** | `adhya-wso2-is` | `wso2/wso2is:7.0.0` | `9444` | F14 IAM & RBAC | `wso2` |
 | **WSO2 FHIR Server** | `fhir-server` | `ghcr.io/wso2/fhir-server:v2.2.0` | `127.0.0.1:9090` | F12 Interoperability | `infra/fhir/compose.yaml` |
 | **FHIR PostgreSQL** | `postgres` | `postgres:16-alpine` | private Compose network | F12 Interoperability | `infra/fhir/compose.yaml` |
+| **Maternal PostgreSQL** | `postgres` | `postgres:16-alpine` | `127.0.0.1:5433` | F03 operational metadata | `infra/maternal/compose.yaml` |
 | **OpenChoreo Router** | `adhya-openchoreo-router` | `wso2/choreo-connect-router:1.2.0` | `9095` | F17 Platform Routing | `openchoreo` |
 
 ### 4.3 Database Persistence Separation
 
-The primary application database and FHIR store have separate ownership and migrations. WSO2 FHIR Server uses the dedicated `adhya_fhir` database in its own Compose profile and volume. It does not share the maternal service database. Local connection values are read from `.env`; do not commit real credentials.
+The FHIR store and maternal service database have separate ownership and migrations. WSO2 FHIR Server uses the dedicated `adhya_fhir` database in its own Compose profile and volume. The maternal database stores only OPD sequence state, hashed idempotency keys, request digests, FHIR logical IDs, command state, and audit records. Patient demographics stay in FHIR. Local connection values are read from `.env`; do not commit real credentials.
 
 ---
 
@@ -127,21 +134,35 @@ make wso2-down
 
 # 3. WSO2 FHIR Server (F12 Preview - dedicated adhya_fhir PostgreSQL)
 make fhir-up
+curl -fsS http://localhost:9090/health/ready
+curl -fsS http://localhost:9090/fhir/r4/metadata
 make fhir-down
 
-# 4. OpenChoreo (F17 Preview - Choreo Connect Router)
+# 4. Maternal operational metadata database
+make maternal-db-up
+make maternal-db-down
+
+# 5. OpenChoreo (F17 Preview - Choreo Connect Router)
 make openchoreo-up
 make openchoreo-down
 
-# 5. Full Platform Preview (All services)
+# 6. Full Platform Preview (All services)
 make platform-up
 make platform-down
-### Go Clinical Backend Service
+### Maternal Clinical Service
+
+The first maternal Patient slice requires WSO2 FHIR Server, its dedicated database, the maternal operational database, provisioned FHIR Organization resources, and an approved IAM JWT issuer/claims contract. PR #50 does not yet provide JWT issuance, so the service cannot be exercised end to end until the IAM owner completes that work.
+
 ```bash
-make test        # Run Go unit and integration test suite
-make build       # Compile server binary into bin/server
-make run         # Run Go clinical backend service on port 8080 (http://localhost:8080)
+make fhir-up
+make maternal-db-up
+# Export configured values from .env in the current shell.
+set -a; . ./.env; set +a
+make maternal-compile
+make maternal-run
 ```
+
+The API listens on port 8081. Keep it on a private development network and use synthetic data only.
 
 ---
 
@@ -162,7 +183,7 @@ make compose-config
 ## 7. Troubleshooting
 
 * **Port conflicts:**
-  Adjust any conflicting port in `.env` (e.g. `POSTGRES_PORT=5433`, `FHIR_SERVER_PORT=8081`).
+  Adjust any conflicting port in `.env` (e.g. `FHIR_SERVER_PORT=8081`, `MATERNAL_DB_PORT=5434`).
 * **FHIR database initialization:**
   Confirm `FHIR_DB_PASSWORD` is set in `.env`, then inspect the profile with `docker compose --env-file .env -f infra/fhir/compose.yaml logs -f`. The local server creates its schema on first start; this setting is for development only.
 * **WSO2 evaluation storage:**

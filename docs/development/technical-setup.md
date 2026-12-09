@@ -25,7 +25,8 @@ It intentionally does not implement application services, authentication, FHIR A
 - Docker Compose
 - Make
 - Node.js 22 LTS for the planned Next.js web application
-- Go 1.25 or later for the WSO2 FHIR Server integration/development workflow
+- Java 21 and Maven 3.9+ to build and run `apps/maternal-clinical`
+- Docker for WSO2 FHIR Server and the local PostgreSQL services
 
 ### WSO2 FHIR Server compatibility baseline
 
@@ -33,11 +34,12 @@ The current WSO2 FHIR Server documentation identifies:
 
 | Component | Baseline |
 |---|---|
-| FHIR | R4 (4.0.1) |
-| Go | 1.25 or later |
-| PostgreSQL | 14 through 18 |
+| WSO2 FHIR Server | v2.2.0, FHIR R4 (4.0.1) |
+| WSO2 FHIR Server runtime | Go 1.25+ (provided by its container image) |
+| Maternal clinical service | Java 21, Maven 3.9+ |
+| FHIR PostgreSQL | 14 through 18; local profile uses PostgreSQL 16 |
 
-The WSO2 FHIR Server is a Go-based FHIR R4 server backed by PostgreSQL. It can be introduced as the interoperability layer in a later F12 implementation step; it is intentionally not started by the F01 local Compose stack.
+WSO2 FHIR Server is a Go-based FHIR R4 server backed by PostgreSQL and runs from its pinned container image. The maternal service is a Java 21 / Spring Boot application that uses HAPI FHIR as an R4 client; it does not run another FHIR server.
 
 ## Configuration
 

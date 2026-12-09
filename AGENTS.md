@@ -555,3 +555,69 @@ Before creating a PR, the agent should verify:
 - `docs/requirements/phase1-foundation.md`
 
 This file should evolve as the project architecture and engineering process mature.
+
+## 26. Backend Service Rules
+
+These rules apply to backend APIs, database schemas, FHIR integration, asynchronous processing, and backend deployment. The approved requirements, architecture, ADRs, security design, FHIR/API specifications, and issue criteria remain governed by the source-of-truth hierarchy in Section 3. The backend scope and four-member allocation document prepared 09 December 2026 is a target proposal; do not treat it as proof that any service or API exists. If it conflicts with a higher-authority or existing architecture document, identify the conflict and resolve it through an approved decision before implementing the affected design.
+
+### 26.1 Service and ownership boundaries
+
+- IAM owns accounts, credentials, sessions, roles, permissions, clinic assignments, and identity/security audit events. Keep account IDs distinct from FHIR logical IDs and patient identifiers.
+- The clinical service owns maternal clinical workflows and the FHIR adapter for canonical maternal resources. The FHIR server is authoritative for clinical facts represented as FHIR resources.
+- Care Operations owns non-clinical workflow state such as assignment, collection workflow, reminder delivery, and operational task status. It may keep documented read projections keyed by FHIR logical IDs, but must not become a competing clinical source of truth.
+- Child registration must create or maintain a canonical FHIR Patient through the designated FHIR adapter. Care Operations stores and validates the FHIR reference; it must not create a second authoritative child identity record. Preserve the mother → pregnancy → delivery → child links.
+- ML and event processors consume only authorized, minimized events. They do not write clinical facts directly into another service's database or autonomously diagnose, prescribe, or modify records.
+- Each service owns its schema and migrations. No service may read or write another service’s tables directly. Share data through documented APIs, events, or explicitly owned projections.
+
+### 26.2 FHIR mapping and duplicate-data controls
+
+Use the approved FHIR design and profiles as the implementation contract. The following baseline from the backend scope is provisional wherever the repository marks a mapping as undecided:
+
+| Domain concept | FHIR representation | Ownership / duplicate-data rule |
+|---|---|---|
+| Mother or child | Patient; RelatedPerson for caregiver relationships where applicable | FHIR owns clinical identity. IAM account IDs and operational identifiers remain separate references. |
+| Pregnancy | EpisodeOfCare for the care episode; coded Observation for LMP/EDD/gestational measures; Condition for pregnancy problems or risks | R4 has no standalone Pregnancy resource. Confirm profiles and exact representation before schema/API implementation. Preserve source, effective time, author, and reason for clinician-entered values. |
+| Clinical measurements | Observation | FHIR owns measurements. Local latest-value fields are cache/projection only and must be rebuildable. |
+| Ultrasound | DiagnosticReport with result Observations; ImagingStudy when image-study details are needed | Keep report interpretation distinct from atomic measurements. |
+| Booking and delivered care | Appointment for booking; Encounter for care delivered; Procedure for performed interventions | Do not represent an appointment as a completed visit. |
+| Birth and child | Newborn has its own Patient; delivery facts use suitable Encounter/Observation resources | Store each birth fact once and link views by stable references. |
+| Vaccines | Immunization for administered doses; ImmunizationRecommendation for forecasts | Due/overdue is derived from schedule and administration dates, not a separately authoritative status. |
+| Medicines | MedicationRequest for prescription; MedicationDispense for collection; MedicationAdministration only when administration is recorded | Do not copy prescription details into collection workflow records. |
+| Screening and follow-up | QuestionnaireResponse for answers; Observation for structured findings; Condition for concerns; Task/CarePlan/ServiceRequest as appropriate | Keep clinical answers/findings separate from operational task assignment/status. Final mappings require approved design. |
+| Home visits, feeding, supplements, dental | Encounter plus QuestionnaireResponse/Observation as appropriate; MedicationDispense/Administration for supplements when dispensed/administered | Separate clinical findings from reminders and task state. Confirm profiles before implementation. |
+| Audit and provenance | AuditEvent for access/action audit; Provenance and FHIR history for clinical authorship/change history where supported | Each service produces its own events. A central audit projection is a read model, not the source of the originating audit record. |
+| Clinics and care team | Organization, Location, Practitioner, PractitionerRole, CareTeam as applicable | Link FHIR actor/location IDs to IAM grants; do not merge the identifiers or ownership. |
+
+Before implementing a mapping, verify the deployed FHIR server’s CapabilityStatement for required resource types, profiles, search parameters, operations (including Patient/$everything when required), version, and authorization behavior. Use coded concepts and UCUM units where applicable. Define validation and profile/extension decisions before database migrations.
+
+Avoid storing the same fact as independently editable values in multiple services. Derived values such as gestational age, trimester, child age, vaccine due/overdue, and reminder status should be calculated from dated source records. If a clinician explicitly records a value that differs from a calculation, preserve the recorded value with author, timestamp, source, and reason; do not silently overwrite it with a derived value. Keep recommendation/schedule, administered event, follow-up task, and notification as separate concepts. Every projection must document its source resource, selected fields, refresh/event strategy, staleness behavior, and rebuild path.
+
+### 26.3 Persistence and cross-service consistency
+
+- Use PostgreSQL for transactional service data unless an approved ADR selects another store. Any alternative must name its owner, consistency model, migration/backup strategy, and reason.
+- All schema changes require versioned, reviewable migrations with foreign keys, uniqueness, nullability, indexes, rollback/recovery notes, and preservation of clinical history considered explicitly. Never use OPD numbers as primary keys.
+- Do not claim a single ACID transaction across a service database and the external FHIR server. For FHIR writes, use an idempotent command journal, stable request/correlation IDs, retry rules, and reconciliation for partial failure.
+- Use transactional outboxes for events emitted from a service database. Consumers must be idempotent, validate event schema/version, and document retry, dead-letter/failure handling, and ordering assumptions.
+- Cross-service references must be validated through the owning service or a documented trusted event contract; do not rely on unverified client-supplied identifiers.
+
+### 26.4 API, authorization, and audit
+
+- Publish versioned OpenAPI contracts for service APIs. Validate inputs, pagination, error responses, request IDs, and compatibility. Gateway authentication does not replace service-side authorization.
+- Enforce authorization on every resource operation using role, clinic/caseload, parent-child relationship, and patient scope as applicable. Include negative tests for cross-patient, wrong-role, and unauthenticated access on protected endpoints.
+- FHIR export and Patient/$everything access must be explicitly authorized, scoped to the requested patient, and respect server-supported pagination and search behavior. Do not expose unrestricted FHIR-server access through the browser.
+- Record sensitive access, denied access, and clinical changes with actor, action, resource, outcome, and timestamp while minimizing identifiers and clinical detail in logs. Preserve clinical record history and correction reason.
+- Keep Member 1 responsibilities (gateway transport, authentication/authorization enforcement) separate from Care Operations ownership of notification/reminder records and delivery workflow.
+
+### 26.5 Events, reminders, and clinical rules
+
+For every event, document its name, producer, consumer, schema/version, identifiers, minimum necessary payload, delivery/retry behavior, failure path, and idempotency key. Publish clinical changes only after durable persistence or through an outbox. Derived alerts must preserve source references and distinguish rule output from clinician assessment. Clinical thresholds and schedules require an approved clinical/local-policy source; demo assumptions must be labeled and must not silently become production rules.
+
+### 26.6 Backend stack and implementation allocation
+
+Use the backend stack in the approved architecture/ADR. The 09 December 2026 scope proposes Java/Spring Boot for IAM, clinical, and care-operations services; a designated FHIR R4 server and adapter; Kafka for events; Python/FastAPI for ML; and a Java event processor. This proposal does not supersede a higher-authority repository decision. In particular, reconcile the existing run-guide reference to a Go clinical backend and architecture references to HAPI FHIR, WSO2 mediation, and Siddhi before selecting or changing runtime components. Do not add duplicate gateways, FHIR servers, databases, or event processors to make the docs appear consistent.
+
+Treat the four-member allocation as ownership guidance, not as a reason to create service boundaries that duplicate domain ownership: Member 1 IAM/security/gateway; Member 2 maternal clinical and FHIR adapter including canonical child Patient creation; Member 3 CHDR/care operations and workflow projections; Member 4 ML/event processing/reporting. Document API/event contracts between owners before parallel implementation.
+
+### 26.7 Synthetic data and readiness
+
+Use synthetic healthcare data only in development, testing, research, and demonstrations. Seed data must be deterministic, clearly labeled, and structurally representative without containing real patient data. Do not describe frontend fixtures or session-only UI state as a backend record, persisted clinical data, or a completed API. Before claiming a backend capability is implemented, point to its service/API, migration or FHIR profile, authorization path, tests, and operational configuration.

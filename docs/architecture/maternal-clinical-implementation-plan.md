@@ -1,5 +1,9 @@
 # Maternal Clinical Service: Implementation Plan
 
+## Implementation status
+
+The architecture, mapping, and API contract are in PR #53. Local WSO2 FHIR Server setup is in PR #54. The first Java service slice (Patient create/read, scope checks, idempotency, and operational audit metadata) is in draft PR #55. IAM JWT issuance and the final roles/clinic claims remain dependencies owned by the IAM workstream.
+
 ## Goal
 
 Deliver a secure first maternal clinical slice in `apps/maternal-clinical`: an authorized clinic user registers a synthetic mother as a FHIR R4 Patient and retrieves the profile by its FHIR logical ID. WSO2 FHIR Server is the canonical clinical store. The first slice does not implement pregnancy workflows or mother self-service access.

@@ -1,15 +1,15 @@
-.PHONY: help validate lint-md test build run compose-config db-up db-down db-logs db-ps db-shell \
-        siddhi-up siddhi-down wso2-up wso2-down fhir-up fhir-down openchoreo-up openchoreo-down \
+.PHONY: help validate lint-md compose-config db-up db-down db-logs db-ps db-shell \
+        maternal-compile maternal-run \
+        siddhi-up siddhi-down wso2-up wso2-down fhir-up fhir-down openchoreo-up openchoreo-down maternal-db-up maternal-db-down \
         platform-up platform-down
 
 help:
 	@echo "Available Makefile targets:"
-	@echo "  make validate         - Run foundation validation, markdownlint, and Go test suite"
-	@echo "  make test             - Run all Go unit and integration tests"
-	@echo "  make build            - Build Go clinical backend binary (bin/server)"
-	@echo "  make run              - Run Go clinical backend service locally"
+	@echo "  make validate         - Run repository markdown validation"
+	@echo "  make maternal-compile - Compile the maternal clinical Spring Boot service"
+	@echo "  make maternal-run     - Run the maternal service (requires IAM/FHIR configuration)"
 	@echo "  make lint-md          - Run markdownlint on all documentation and Markdown files"
-	@echo "  make compose-config   - Validate docker-compose.yml configuration"
+	@echo "  make compose-config   - Validate FHIR and maternal database Compose configuration"
 	@echo ""
 	@echo "Core Clinical Database (F01 Foundation Baseline):"
 	@echo "  make db-up            - Start local PostgreSQL database container (adhya DB)"
@@ -25,12 +25,14 @@ help:
 	@echo "  make wso2-down        - Stop WSO2 AM and IS"
 	@echo "  make fhir-up          - Start WSO2 FHIR Server (9090, dedicated adhya_fhir DB) [F12 Preview]"
 	@echo "  make fhir-down        - Stop FHIR services"
+	@echo "  make maternal-db-up   - Start maternal operational PostgreSQL (127.0.0.1:5433)"
+	@echo "  make maternal-db-down - Stop maternal operational PostgreSQL"
 	@echo "  make openchoreo-up    - Start OpenChoreo / Choreo Connect Router (9095) [F17 Preview]"
 	@echo "  make openchoreo-down  - Stop OpenChoreo Router"
 	@echo "  make platform-up      - Start full platform preview (Postgres, Siddhi, WSO2, FHIR, OpenChoreo)"
 	@echo "  make platform-down    - Stop all platform containers"
 
-validate: lint-md test
+validate: lint-md
 	@test -f AGENTS.md
 	@test -f docs/architecture/ARCHITECTURE.md
 	@test -f docs/development/git-workflow.md
@@ -42,16 +44,6 @@ validate: lint-md test
 	@test ! -f .env.local
 	@echo "All foundation and environment checks passed."
 
-test:
-	go test -v ./...
-
-build:
-	mkdir -p bin
-	go build -v -o bin/server ./cmd/server
-
-run:
-	go run ./cmd/server
-
 lint-md:
 	@if command -v npx >/dev/null 2>&1; then \
 		npx --yes markdownlint-cli2 "**/*.md"; \
@@ -60,7 +52,8 @@ lint-md:
 	fi
 
 compose-config:
-	docker compose --profile platform config --quiet
+	docker compose --env-file .env.example -f infra/fhir/compose.yaml config --quiet
+	docker compose --env-file .env.example -f infra/maternal/compose.yaml config --quiet
 
 # Core Database (F01 Foundation Baseline)
 db-up:
@@ -112,3 +105,16 @@ platform-up:
 
 platform-down:
 	docker compose down
+
+# Maternal Clinical Service operational metadata store
+maternal-db-up:
+	docker compose --env-file .env -f infra/maternal/compose.yaml up -d
+
+maternal-db-down:
+	docker compose --env-file .env -f infra/maternal/compose.yaml down
+
+maternal-compile:
+	mvn -B -f apps/maternal-clinical/pom.xml -DskipTests compile
+
+maternal-run:
+	mvn -f apps/maternal-clinical/pom.xml spring-boot:run

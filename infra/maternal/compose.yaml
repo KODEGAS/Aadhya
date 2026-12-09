@@ -1,0 +1,26 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${MATERNAL_DB_NAME:-adhya_maternal}
+      POSTGRES_USER: ${MATERNAL_DB_USER:-adhya_maternal}
+      POSTGRES_PASSWORD: ${MATERNAL_DB_PASSWORD:?Set MATERNAL_DB_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${MATERNAL_DB_PORT:-5433}:5432"
+    volumes:
+      - maternal_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${MATERNAL_DB_USER:-adhya_maternal} -d ${MATERNAL_DB_NAME:-adhya_maternal}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - maternal_private
+    restart: unless-stopped
+
+volumes:
+  maternal_postgres_data:
+
+networks:
+  maternal_private:
+    internal: true

@@ -87,7 +87,7 @@ To prevent F01 from absorbing responsibilities belonging to later deliverables, 
 | **PostgreSQL (Clinical DB)** | `adhya-postgres` | `postgres:16-alpine` | `5432` | **F01 Foundation Baseline** | *(default)* |
 | **Siddhi Stream Processor** | `adhya-siddhi` | `siddhiio/siddhi-runner-alpine:5.1.2` | `8006, 9091` | F13 Event Processing | `siddhi` |
 | **WSO2 API Manager** | `adhya-wso2-apim` | `wso2/wso2am:4.3.0` | `9443, 8243, 8280` | F14 API Gateway | `wso2` |
-| **WSO2 Identity Server** | `adhya-wso2-is` | `wso2/wso2is:7.0.0` | `9444` | F14 IAM & RBAC | `wso2` |
+| **Custom IAM service** | `adhya-iam` | Spring Boot / Java 21 | `8081` | F14 identity & access management | local Maven / future container |
 | **WSO2 FHIR (MI)** | `adhya-wso2-fhir` | `wso2/wso2mi:4.3.0` | `8290, 8253, 9164` | F12 Interoperability | `fhir` |
 | **HAPI FHIR Server** | `adhya-hapi-fhir` | `hapiproject/hapi:v7.4.0` | `8080` | F12 Interoperability | `fhir` |
 | **OpenChoreo Router** | `adhya-openchoreo-router` | `wso2/choreo-connect-router:1.2.0` | `9095` | F17 Platform Routing | `openchoreo` |
@@ -123,7 +123,7 @@ make db-down     # Stop Postgres
 make siddhi-up
 make siddhi-down
 
-# 2. WSO2 API Manager + Identity Server (F14 Preview - Gateway & IAM with embedded storage)
+# 2. WSO2 API Manager (F14 gateway preview only; custom IAM is a separate Spring Boot service)
 make wso2-up
 make wso2-down
 

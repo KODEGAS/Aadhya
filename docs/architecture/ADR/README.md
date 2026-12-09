@@ -2,6 +2,10 @@
 
 ADRs record important decisions that affect Adhya's architecture and are intended to remain understandable after implementation details change.
 
+## Index
+
+- [ADR-0002: WSO2 FHIR Server for Canonical Clinical Records](ADR-0002-wso2-fhir-server.md)
+
 ## Naming
 Use sequential names:
 

@@ -45,7 +45,7 @@ flowchart LR
         Core["Clinical & Domain Services"]
         Events["Event Processing & Alerts"]
         AI["Secure LLM Gateway"]
-        Data["FHIR + PostgreSQL"]
+        FHIR["WSO2 FHIR Server R4"]
         Audit["Audit & Security"]
     end
     Mother -->|HTTPS| Web
@@ -54,7 +54,7 @@ flowchart LR
     Admin -->|HTTPS| Web
     Web --> Gateway
     Gateway --> Core
-    Core --> Data
+    Core --> FHIR
     Core --> Events
     Events --> Audit
     Core --> Audit
@@ -76,7 +76,7 @@ flowchart TB
     APIM --> Child["Child Health"]
     APIM --> Clinical["Clinical Data / FHIR"]
     APIM --> Appointment["Appointments & Medicine Slots"]
-    Registration --> FHIR["FHIR Layer"]
+    Registration --> FHIR["WSO2 FHIR Server R4"]
     Maternal --> FHIR
     Child --> FHIR
     Clinical --> FHIR
@@ -135,15 +135,21 @@ flowchart LR
 
 Exact pregnancy, provider-relationship, clinical-note and alert mappings are finalized during FHIR profile design.
 
+## FHIR Persistence and Access Boundary
+
+WSO2 FHIR Server v2.2.0 is the selected canonical FHIR R4 store. Its PostgreSQL database is dedicated to FHIR persistence and remains separate from IAM and service-owned operational databases. Java clinical services call its FHIR REST API through an R4 client; WSO2 Micro Integrator's FHIR connector is not the persistence server.
+
+Keep the FHIR endpoint private. Authentication, authorization, and TLS terminate at WSO2 API Manager or an approved ingress; clinical services still enforce patient and clinic scope before reading or writing a resource. The browser must not call the FHIR store directly. See [ADR-0002](ADR/ADR-0002-wso2-fhir-server.md).
+
 ## Clinical Data Flow
 
 ```mermaid
 sequenceDiagram
     actor Doctor as Healthcare Provider
     participant UI as Next.js
-    participant API as WSO2
+    participant API as WSO2 API Manager
     participant SVC as Clinical Service
-    participant FHIR as FHIR Layer
+    participant FHIR as WSO2 FHIR Server R4
     participant DB as PostgreSQL
     participant EVT as Event Processing
     participant AUDIT as Audit

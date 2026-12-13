@@ -39,8 +39,9 @@ import {
   Tabs,
 } from "./components";
 import { Trend } from "./charts";
-import { api, useDemo } from "./demo";
+import { api, useWorkspace } from "./workspace";
 import { ClinicalAction } from "./clinical-actions";
+import { careDate, careToday } from "./care-date";
 
 export function Clinical({ screen, record }: { screen: string; record?: string | undefined }) {
   if (screen === "patients") return record ? <PatientProfile id={record} /> : <PatientRegistry />;
@@ -53,7 +54,7 @@ export function Clinical({ screen, record }: { screen: string; record?: string |
 }
 
 function ClinicalOverview() {
-  const { data } = useDemo();
+  const { data } = useWorkspace();
   const { appointments, pregnancies } = data.clinical;
   const active = pregnancies.filter((entry) => entry.status === "ACTIVE");
   const unread = data.alerts.filter((item) => !item.acknowledged);
@@ -73,7 +74,7 @@ function ClinicalOverview() {
         <Stat
           label="Active pregnancies"
           value={active.length}
-          detail="Across the demo caseload"
+          detail="Across your clinic?s caseload"
           icon={ActivityIcon}
           href="/clinical/pregnancies"
         />
@@ -102,7 +103,7 @@ function ClinicalOverview() {
         />
       </div>
       <div className="overview-grid">
-        <Card title="Maternal registrations" subtitle="Monthly registrations across clinics">
+        <Card title="Maternal registrations" subtitle="Monthly registrations in your clinic">
           <RegistrationTrend />
         </Card>
         <Card
@@ -134,15 +135,15 @@ function ClinicalOverview() {
       </div>
       <Card
         title="Maternal risk distribution"
-        subtitle="Current monitoring categories across the synthetic caseload"
+        subtitle="Current monitoring categories across your clinic?s caseload"
       >
         <RiskDistribution />
       </Card>
-      <Card title="Clinic visits" subtitle="Upcoming appointments in the demo caseload">
+      <Card title="Clinic visits" subtitle="Upcoming appointments in your clinic?s caseload">
         <Table
           header={["Patient", "Visit", "Date", "Clinic"]}
           rows={appointments
-            .filter((entry) => entry.status === "SCHEDULED")
+            .filter((entry) => entry.status === "SCHEDULED" && entry.date >= careDate())
             .slice(0, 5)
             .map((entry) => [
               entry.id,
@@ -168,7 +169,7 @@ function RegistrationTrend() {
     data: {
       clinical: { registrationsByMonth },
     },
-  } = useDemo();
+  } = useWorkspace();
   return (
     <Trend
       points={registrationsByMonth.map((item) => ({ label: item.month, value: item.count }))}
@@ -179,7 +180,7 @@ function RegistrationTrend() {
 }
 
 function RiskDistribution() {
-  const { data } = useDemo();
+  const { data } = useWorkspace();
   const levels = riskBreakdown(data.clinical.pregnancies);
   const total = levels.reduce((sum, entry) => sum + entry.count, 0);
   const labels = { LOW: "Normal", MODERATE: "Monitoring", HIGH: "High risk" };
@@ -208,7 +209,7 @@ function PatientRegistry() {
     data: {
       clinical: { mothers, pregnancies },
     },
-  } = useDemo();
+  } = useWorkspace();
   const [q, setQuery] = useState("");
   const [risk, setRisk] = useState("all");
   const matches = mothers.filter(
@@ -257,7 +258,7 @@ function PatientRegistry() {
                 {item.name}
               </Link>,
               item.opd,
-              entry ? `${gestationalAge(entry.lmp).weeks} weeks` : "—",
+              entry ? `${gestationalAge(entry.lmp, careToday()).weeks} weeks` : "—",
               item.clinic,
               item.midwife,
               <Status key="risk" value={item.risk} />,
@@ -271,7 +272,7 @@ function PatientRegistry() {
 }
 
 function PatientProfile({ id }: { id: string }) {
-  const { data, mutate } = useDemo();
+  const { data, mutate } = useWorkspace();
   const { mothers, pregnancies, appointments, medications, children } = data.clinical;
   const [preview, setPreview] = useState(false);
   const [patientExport, setPatientExport] = useState("");
@@ -339,7 +340,7 @@ function PatientProfile({ id }: { id: string }) {
         <dl className="facts">
           <div>
             <dt>Age</dt>
-            <dd>{ageYears(patient.dob)} years</dd>
+            <dd>{ageYears(patient.dob, careToday())} years</dd>
           </div>
           <div>
             <dt>Blood group</dt>
@@ -477,12 +478,10 @@ function PatientProfile({ id }: { id: string }) {
           <button
             className="button primary"
             disabled={!patientExport}
-            onClick={() =>
-              downloadText(`adhya-demo-${id}.json`, patientExport, "application/fhir+json")
-            }
+            onClick={() => downloadText(`adhya-${id}.json`, patientExport, "application/fhir+json")}
           >
             <DownloadSimpleIcon />
-            Download demo JSON
+            Download FHIR JSON
           </button>
         </Drawer>
       )}
@@ -495,7 +494,7 @@ function Pregnancies() {
     data: {
       clinical: { mothers, pregnancies },
     },
-  } = useDemo();
+  } = useWorkspace();
   const [status, setStatus] = useState<"all" | "active" | "completed">("all");
   return (
     <>
@@ -548,7 +547,7 @@ function Observations({ ids }: { ids: string[] }) {
     data: {
       clinical: { observations },
     },
-  } = useDemo();
+  } = useWorkspace();
   return (
     <Table
       header={["Date", "Observation", "Value", "LOINC", "Recorded by", "Flag"]}
@@ -572,7 +571,7 @@ function PregnancyDetail({ id }: { id: string }) {
     data: {
       clinical: { mothers, pregnancies, ultrasounds, deliveries, postpartumVisits },
     },
-  } = useDemo();
+  } = useWorkspace();
   const [tab, setTab] = useState<PregnancyTab>("observations");
   const entry = pregnancies.find((item) => item.id === id);
   if (!entry)
@@ -654,7 +653,7 @@ function PregnancyDetail({ id }: { id: string }) {
 }
 
 function Triage() {
-  const { data, mutate } = useDemo();
+  const { data, mutate } = useWorkspace();
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<"open" | "all" | "closed">("open");
   const [selected, select] = useState<string>();
@@ -674,7 +673,7 @@ function Triage() {
     <>
       <Heading
         title="Alerts & triage"
-        subtitle="Review alerts and record acknowledgment in the demo audit trail."
+        subtitle="Review alerts and record acknowledgment in the audit trail."
       />
       <Card>
         <Tabs
@@ -754,7 +753,7 @@ function Clinics() {
     data: {
       clinical: { clinics, mothers, appointments },
     },
-  } = useDemo();
+  } = useWorkspace();
   const [query, setQuery] = useState("");
   const filtered = clinics.filter((item) =>
     `${item.name} ${item.district} ${item.type}`.toLowerCase().includes(query.toLowerCase().trim()),
@@ -818,7 +817,7 @@ function Reports() {
     data: {
       clinical: { clinics, mothers, appointments, pregnancies, deliveries },
     },
-  } = useDemo();
+  } = useWorkspace();
   const active = pregnancies.filter((entry) => entry.status === "ACTIVE");
   const rows = clinics.map((clinic) => {
     const summary = clinicSummary(clinic.name, mothers, appointments);
@@ -839,9 +838,7 @@ function Reports() {
         action={
           <button
             className="button primary"
-            onClick={() =>
-              downloadText("adhya-demo-clinics.csv", csv([labels, ...rows]), "text/csv")
-            }
+            onClick={() => downloadText("adhya-clinics.csv", csv([labels, ...rows]), "text/csv")}
           >
             <DownloadSimpleIcon />
             Download CSV
@@ -858,7 +855,7 @@ function Reports() {
         <Stat
           label="Recorded deliveries"
           value={deliveries.length}
-          detail="Across demo clinical records"
+          detail="Across your clinic?s records"
           icon={BabyIcon}
           tone="mint"
         />

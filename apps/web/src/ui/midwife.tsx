@@ -16,21 +16,8 @@ import {
   PlusIcon,
   UserPlusIcon,
 } from "@phosphor-icons/react";
-import {
-  deriveGrowth,
-  exactAge,
-  growthConcern,
-  notifications,
-  vaccineRows,
-  visitRows,
-} from "@/lib/chdr/rules";
-import {
-  DEMO_MOTHER_ACCOUNT_ID,
-  CURRENT_PHM,
-  type ChildRec,
-  type GrowthRec,
-} from "@/lib/chdr/store";
-import { DEMO_TODAY } from "@/lib/demo/fixtures";
+import { deriveGrowth, exactAge, growthConcern } from "@/lib/chdr/rules";
+import type { ChildRec, GrowthRec } from "@/lib/chdr/store";
 import {
   Card,
   date,
@@ -44,10 +31,12 @@ import {
   Tabs,
 } from "./components";
 import { WhoChart } from "./charts";
-import { ChildEntry, demoDate, entryTitles, type EntrySection } from "./chdr-entry";
-import { useChdr } from "./demo";
+import { ChildEntry, entryTitles, type EntrySection } from "./chdr-entry";
+import { useChdr, useWorkspace } from "./workspace";
+import { careDate, careToday } from "./care-date";
+import { childReminders, recordedVaccines, recordedVisits } from "./child-records";
 
-const ages = (dob: string) => Math.max(0, Math.floor(exactAge(dob, DEMO_TODAY).totalMonths));
+const ages = (dob: string) => Math.max(0, Math.floor(exactAge(dob, careToday()).totalMonths));
 
 export function Midwife({ screen, record }: { screen: string; record?: string | undefined }) {
   if (screen === "children")
@@ -66,14 +55,7 @@ function MidwifeWorklist() {
     ).at(-1);
     return last && growthConcern(last);
   });
-  const reminders = notifications(db, DEMO_TODAY).filter((item) => item.recipients.includes("PHM"));
-  const overdue = db.children.reduce(
-    (sum, child) =>
-      sum +
-      vaccineRows(child, db.vaccines, DEMO_TODAY).filter((item) => item.status === "OVERDUE")
-        .length,
-    0,
-  );
+  const reminders = childReminders(db).filter((item) => item.recipients.includes("PHM"));
   return (
     <>
       <Heading
@@ -102,16 +84,16 @@ function MidwifeWorklist() {
           tone="mint"
         />
         <Stat
-          label="Overdue vaccines"
-          value={overdue}
-          detail="Based on the demo schedule"
+          label="Vaccinations recorded"
+          value={db.vaccines.length}
+          detail="Documented doses in your caseload"
           icon={ClipboardTextIcon}
           tone="amber"
         />
         <Stat
           label="Pending reminders"
           value={reminders.length}
-          detail="Visits, vaccines and follow-ups"
+          detail="Follow-ups entered by your care team"
           icon={BellRingingIcon}
           tone="lilac"
           href="/midwife/reminders"
@@ -184,7 +166,7 @@ function MidwifeWorklist() {
       </div>
       <Card
         title="CHDR activity"
-        subtitle="Recently created and corrected records in your demo caseload"
+        subtitle="Recently created and corrected records in your caseload"
       >
         <Table
           header={["Record", "Child", "Action", "Recorded by"]}
@@ -293,6 +275,7 @@ function ChildRegistry() {
 }
 
 function RegisterChild() {
+  const { data, identity } = useWorkspace();
   const { db, create } = useChdr();
   const router = useRouter();
   const [error, setError] = useState("");
@@ -321,9 +304,9 @@ function RegisterChild() {
     }
     const dob = get("dob");
     const regDate = get("regDate");
-    if (dob > regDate || regDate > demoDate || exactAge(dob, demoDate).totalMonths >= 61) {
+    if (dob > regDate || regDate > careDate() || exactAge(dob, regDate).totalMonths >= 61) {
       setError(
-        "Choose dates within the 0–60 month demo range. Registration must follow the date of birth.",
+        "Choose a registration date within the child’s first 61 months and no later than today.",
       );
       return;
     }
@@ -339,7 +322,7 @@ function RegisterChild() {
         birthHospital: get("birthHospital"),
         moh: get("moh"),
         phmArea: get("phmArea"),
-        phmId: CURRENT_PHM.id,
+        phmId: identity.id,
         birthWeightKg: Number(get("weight")),
         birthLengthCm: Number(get("length")),
         bfFirstHour: get("breastfeeding") === "YES" ? "YES" : "NO",
@@ -348,7 +331,7 @@ function RegisterChild() {
           .split("\n")
           .map((line) => line.trim())
           .filter(Boolean),
-        ...(get("family") && { motherAccountId: DEMO_MOTHER_ACCOUNT_ID }),
+        ...(get("family") && { motherAccountId: get("family") }),
         ...(get("birthRegNo") && { birthRegNo: get("birthRegNo") }),
         ...(get("clinicRegNo") && { clinicRegNo: get("clinicRegNo") }),
         ...(get("result") && { hypothyroidResult: get("result") }),
@@ -363,7 +346,7 @@ function RegisterChild() {
     <>
       <Heading
         title="Register a child"
-        subtitle="Start a synthetic Child Health Development Record."
+        subtitle="Start a Child Health Development Record."
         back={{ href: "/midwife/children", label: "Child registry" }}
       />
       <Card title="Child & household details">
@@ -375,15 +358,21 @@ function RegisterChild() {
             </label>
             <label>
               Registration number
-              <input name="regNo" required placeholder="CHDR-DEMO-002" />
+              <input name="regNo" required />
             </label>
             <label>
               Date of birth
-              <input type="date" name="dob" max={demoDate} required />
+              <input type="date" name="dob" max={careDate()} required />
             </label>
             <label>
               Registration date
-              <input type="date" name="regDate" defaultValue={demoDate} max={demoDate} required />
+              <input
+                type="date"
+                name="regDate"
+                defaultValue={careDate()}
+                max={careDate()}
+                required
+              />
             </label>
             <label>
               Sex
@@ -446,9 +435,16 @@ function RegisterChild() {
               Screening result
               <input name="result" />
             </label>
-            <label className="checkbox">
-              <input name="family" type="checkbox" />
-              Share with the demo mother account
+            <label>
+              Link to a maternal record
+              <select name="family" defaultValue="">
+                <option value="">No maternal record linked</option>
+                {data.clinical.mothers.map((mother) => (
+                  <option key={mother.id} value={mother.id}>
+                    {mother.name} · {mother.opd}
+                  </option>
+                ))}
+              </select>
             </label>
             <label>
               Special care reasons
@@ -611,7 +607,7 @@ function ChildDetail({ id }: { id: string }) {
       {drawer === "history" && (
         <Drawer
           title="Record correction & audit history"
-          description="Original values remain in the demo history after a correction."
+          description="Original values remain in the audit history after a correction."
           onClose={() => setDrawer(undefined)}
         >
           {audits.length ? (
@@ -720,8 +716,8 @@ function MeasurementDrawer({
             name="date"
             type="date"
             min={child.dob}
-            max={demoDate}
-            defaultValue={record?.date ?? demoDate}
+            max={careDate()}
+            defaultValue={record?.date ?? careDate()}
             required
           />
         </label>
@@ -799,46 +795,31 @@ function EditableSection({ section, child }: { section: EntrySection; child: Chi
 
 function ChildSection({ section, child }: { section: EntrySection; child: ChildRec }) {
   const { db } = useChdr();
-  const [filter, setFilter] = useState<"all" | "outstanding">("all");
   const id = child.id;
   if (section === "vaccines")
     return (
-      <>
-        <Tabs
-          values={[
-            ["all", "All doses"],
-            ["outstanding", "Outstanding"],
-          ]}
-          active={filter}
-          onChange={setFilter}
-        />
-        <Table
-          header={["Vaccine", "Due date", "Given on", "Batch", "Officer", "Status"]}
-          rows={vaccineRows(child, db.vaccines, DEMO_TODAY)
-            .filter((item) => filter === "all" || ["OVERDUE", "UPCOMING"].includes(item.status))
-            .map((item) => [
-              item.def.code,
-              `${item.def.vaccine} · dose ${item.def.dose}`,
-              item.due ? date(item.due) : "—",
-              item.given ? date(item.given.date) : "—",
-              item.given?.batch ?? "—",
-              item.given?.officer ?? "—",
-              <Status key="s" value={item.status} />,
-            ])}
-        />
-      </>
+      <Table
+        header={["Vaccine", "Given on", "Batch", "Officer", "Status"]}
+        rows={recordedVaccines(child, db).map((item) => [
+          item.given.id,
+          item.def.dose ? `${item.def.vaccine} · dose ${item.def.dose}` : item.def.vaccine,
+          date(item.given.date),
+          item.given.batch,
+          item.given.officer,
+          <Status key="s" value="GIVEN" />,
+        ])}
+      />
     );
   if (section === "visits")
     return (
       <Table
-        header={["Visit", "Visit window", "Recorded on", "Observations", "Status"]}
-        rows={visitRows(child, db, DEMO_TODAY).map((item) => [
-          item.n,
+        header={["Visit", "Recorded on", "Observations", "Status"]}
+        rows={recordedVisits(child, db).map((item) => [
+          item.id,
           `Visit ${item.n}`,
-          `${date(item.start, "d MMM")} – ${date(item.end)}`,
-          item.rec ? date(item.rec.date) : "—",
-          item.rec?.recommendations ?? "—",
-          <Status key="s" value={item.status} />,
+          date(item.date),
+          item.recommendations ?? "—",
+          <Status key="s" value="COMPLETED" />,
         ])}
       />
     );
@@ -967,7 +948,7 @@ function ReminderView() {
 function ReminderTable({ childId }: { childId?: string }) {
   const { db, acknowledge } = useChdr();
   const [error, setError] = useState("");
-  const rows = notifications(db, DEMO_TODAY).filter(
+  const rows = childReminders(db).filter(
     (item) => item.recipients.includes("PHM") && (!childId || item.childId === childId),
   );
   return (

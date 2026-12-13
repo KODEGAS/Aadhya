@@ -97,7 +97,7 @@ class FhirAdapter {
     ArrayNode map(String kind, String id, String mother, String child, ObjectNode p) {
         ArrayNode result = instance.arrayNode();
         String subject = "Patient/" + (child == null ? "mother-" + mother : "child-" + child);
-        String date = text(p, "date", text(p, "identified", "2026-11-04"));
+        String date = text(p, "date", text(p, "identified", java.time.LocalDate.now(java.time.ZoneId.of("Asia/Colombo")).toString()));
         ObjectNode r;
         switch (kind) {
             case "mothers", "children" -> {

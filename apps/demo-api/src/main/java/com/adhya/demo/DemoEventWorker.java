@@ -23,7 +23,7 @@ import org.springframework.util.backoff.FixedBackOff;
 
 @Component
 class DemoEventWorker {
-    static final String TOPIC = "adhya.demo.clinical.v1";
+    private final String topic;
     private final Store clinical;
     private final ClinicalRecords records;
     private final CareOperations ops;
@@ -31,16 +31,22 @@ class DemoEventWorker {
     private final Admin broker;
 
     DemoEventWorker(@Qualifier("clinicalStore") Store clinical, ClinicalRecords records,
-                    CareOperations ops, KafkaTemplate<String, String> kafka, Admin broker) {
+                    CareOperations ops, KafkaTemplate<String, String> kafka, Admin broker,
+                    @Value("${adhya.events-topic}") String topic) {
         this.clinical = clinical;
         this.records = records;
         this.ops = ops;
         this.kafka = kafka;
         this.broker = broker;
+        this.topic = topic;
     }
 
-    @Bean static NewTopic demoEventsTopic() { return TopicBuilder.name(TOPIC).partitions(1).replicas(1).build(); }
-    @Bean static NewTopic demoDeadLetters() { return TopicBuilder.name(TOPIC + ".DLT").partitions(1).replicas(1).build(); }
+    @Bean static NewTopic eventsTopic(@Value("${adhya.events-topic}") String topic) {
+        return TopicBuilder.name(topic).partitions(1).replicas(1).build();
+    }
+    @Bean static NewTopic eventDeadLetters(@Value("${adhya.events-topic}") String topic) {
+        return TopicBuilder.name(topic + ".DLT").partitions(1).replicas(1).build();
+    }
     @Bean(destroyMethod = "close") static Admin demoBroker(@Value("${spring.kafka.bootstrap-servers}") String bootstrap) {
         return Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG,bootstrap));
     }
@@ -58,7 +64,7 @@ class DemoEventWorker {
             rs.getString("payload"))).list();
         for (Event event : pending) {
             try {
-                kafka.send(TOPIC, event.key(), event.payload()).get(9, TimeUnit.SECONDS);
+                kafka.send(topic, event.key(), event.payload()).get(9, TimeUnit.SECONDS);
                 clinical.db().sql("UPDATE event_outbox SET published_at=now() WHERE id=?")
                     .param(event.id()).update();
             } catch (InterruptedException interrupted) {
@@ -75,7 +81,7 @@ class DemoEventWorker {
         }
     }
 
-    @KafkaListener(topics = TOPIC)
+    @KafkaListener(topics = "${adhya.events-topic}")
     void process(String payload) { ops.project(records.parse(payload)); }
 
     int pending() {

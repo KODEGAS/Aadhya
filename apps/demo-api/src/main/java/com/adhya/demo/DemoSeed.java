@@ -31,12 +31,13 @@ class DemoSeed implements ApplicationRunner {
         this.operations = operations;
         this.fhir = fhir;
         this.json = json;
-        this.seedPath = Path.of(seedPath);
+        this.seedPath = seedPath.isBlank() ? null : Path.of(seedPath);
     }
 
     @Override
     public void run(ApplicationArguments args) throws java.io.IOException {
         fhir.verify();
+        if (seedPath == null) return;
         seed = json.readTree(seedPath.toFile());
         if (!seed.path("clinical").path("mothers").isArray()) throw new IllegalStateException("Invalid demo seed.");
         for (String kind : List.of("clinics","mothers","pregnancies","children","observations","ultrasounds",

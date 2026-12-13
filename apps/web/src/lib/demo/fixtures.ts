@@ -110,6 +110,7 @@ export interface User {
   clinic: string;
   status: "ACTIVE" | "SUSPENDED";
   lastLogin: string;
+  patientOpd?: string | null;
 }
 
 export interface AuditEntry {

@@ -15,20 +15,20 @@ import {
   PillIcon,
   ShieldCheckIcon,
 } from "@phosphor-icons/react";
-import { DEMO_TODAY, eddFromLmp, gestationalAge, trimester } from "@/lib/demo/fixtures";
-import { deriveGrowth, exactAge, notifications, vaccineRows, visitRows } from "@/lib/chdr/rules";
+import { eddFromLmp, gestationalAge, trimester } from "@/lib/demo/fixtures";
+import { deriveGrowth, exactAge } from "@/lib/chdr/rules";
 import { Card, Empty, Heading, IconTile, Stat, Status, Table, Tabs, date } from "./components";
 import { Trend } from "./charts";
-import { useDemo } from "./demo";
-
-const longDate = format(DEMO_TODAY, "EEEE, d MMMM yyyy");
+import { useWorkspace } from "./workspace";
+import { careDate, careToday } from "./care-date";
+import { childReminders, recordedVaccines, recordedVisits } from "./child-records";
 
 function useMotherData() {
-  const { data, identity } = useDemo();
+  const { data, identity } = useWorkspace();
   const pregnancy = data.clinical.pregnancies.find((item) => item.status === "ACTIVE");
   const visits = data.clinical.appointments;
   const upcoming = visits
-    .filter((visit) => visit.status === "SCHEDULED")
+    .filter((visit) => visit.status === "SCHEDULED" && visit.date >= careDate())
     .sort((a, b) => `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`));
   return { data, identity, pregnancy, visits, upcoming, meds: data.clinical.medications };
 }
@@ -45,12 +45,12 @@ function MotherOverview() {
   const { data, identity, pregnancy, upcoming, meds } = useMotherData();
   const db = data.chdr;
   const child = db.children[0];
-  const childName = child?.name.replace(" (Demo)", "");
-  const childAlerts = notifications(db, DEMO_TODAY).filter(
+  const childName = child?.name;
+  const childAlerts = childReminders(db).filter(
     (item) => item.childId === child?.id && item.recipients.includes("MOTHER"),
   );
   const next = upcoming[0];
-  const ga = pregnancy ? gestationalAge(pregnancy.lmp) : null;
+  const ga = pregnancy ? gestationalAge(pregnancy.lmp, careToday()) : null;
   const estimatedDue = pregnancy ? eddFromLmp(pregnancy.lmp) : null;
   const firstName = identity?.name.split(" ")[0];
 
@@ -62,7 +62,7 @@ function MotherOverview() {
         action={
           <span className="date-chip">
             <CalendarDotsIcon size={19} />
-            {longDate}
+            {format(careToday(), "EEEE, d MMMM yyyy")}
           </span>
         }
       />
@@ -105,7 +105,7 @@ function MotherOverview() {
           />
         </section>
       ) : (
-        <Card title="Pregnancy" subtitle="There is no active pregnancy in this demo record." />
+        <Card title="Pregnancy" subtitle="There is no active pregnancy in your record." />
       )}
       <div className="metric-grid three">
         <Stat
@@ -164,7 +164,7 @@ function MotherOverview() {
             <strong>{childName ?? "Child health record"}</strong>
             <p>
               {child
-                ? `${Math.floor(exactAge(child.dob, DEMO_TODAY).totalMonths)} months old · ${child.regNo}`
+                ? `${Math.floor(exactAge(child.dob, careToday()).totalMonths)} months old · ${child.regNo}`
                 : "Growth, vaccines and home visits"}
             </p>
             <Link className="text-link" href="/mother/child">
@@ -190,7 +190,7 @@ function MotherOverview() {
             ))}
           </div>
         ) : (
-          <p className="muted">No child health reminders for the demo date.</p>
+          <p className="muted">No child health reminders to display.</p>
         )}
       </Card>
     </>
@@ -201,7 +201,9 @@ function Appointments() {
   const { upcoming, visits } = useMotherData();
   const [filter, setFilter] = useState<"upcoming" | "past">("upcoming");
   const rows =
-    filter === "upcoming" ? upcoming : visits.filter((visit) => visit.status !== "SCHEDULED");
+    filter === "upcoming"
+      ? upcoming
+      : visits.filter((visit) => visit.status !== "SCHEDULED" || visit.date < careDate());
   return (
     <>
       <Heading
@@ -235,7 +237,7 @@ function Appointments() {
 
 function Journey() {
   const { pregnancy, data } = useMotherData();
-  const ga = pregnancy ? gestationalAge(pregnancy.lmp) : null;
+  const ga = pregnancy ? gestationalAge(pregnancy.lmp, careToday()) : null;
   const [selectedWeek, setWeek] = useState<number>();
   if (!pregnancy || !ga)
     return (
@@ -300,7 +302,7 @@ function Journey() {
           </div>
           <p className="note">
             {week === ga.weeks
-              ? "Current week in your demo record."
+              ? "Current week in your record."
               : week < ga.weeks
                 ? "Earlier week in your pregnancy timeline."
                 : "Upcoming week in your pregnancy timeline."}
@@ -513,7 +515,7 @@ const familyTabs: FamilyTab[] = [
 function Family({ record }: { record?: string | undefined }) {
   const [language, setLanguage] = useState<Language>("en");
   const [section, setSection] = useState<FamilyTab>("growth");
-  const { data } = useDemo();
+  const { data } = useWorkspace();
   const db = data.chdr;
   const linked = db.children;
   const child = record ? linked.find((entry) => entry.id === record) : linked[0];
@@ -557,9 +559,9 @@ function Family({ record }: { record?: string | undefined }) {
     db.growth.filter((entry) => entry.childId === child.id),
   );
   const latest = growthData.at(-1);
-  const vax = vaccineRows(child, db.vaccines, DEMO_TODAY);
-  const home = visitRows(child, db, DEMO_TODAY);
-  const healthAlerts = notifications(db, DEMO_TODAY).filter(
+  const vax = recordedVaccines(child, db);
+  const home = recordedVisits(child, db);
+  const healthAlerts = childReminders(db).filter(
     (item) => item.childId === child.id && item.recipients.includes("MOTHER"),
   );
   return (
@@ -588,7 +590,7 @@ function Family({ record }: { record?: string | undefined }) {
           <div>
             <dt>{t.age}</dt>
             <dd>
-              {Math.floor(exactAge(child.dob, DEMO_TODAY).totalMonths)} {t.months}
+              {Math.floor(exactAge(child.dob, careToday()).totalMonths)} {t.months}
             </dd>
           </div>
           <div>
@@ -622,11 +624,11 @@ function Family({ record }: { record?: string | undefined }) {
         {section === "vaccines" && (
           <Table
             empty={t.none}
-            header={[t.vaccine, t.due, t.status]}
+            header={[t.vaccine, t.date, t.status]}
             rows={vax.map((item) => [
               item.def.code,
               item.def.vaccine,
-              item.due ? localizedDate(item.due) : "—",
+              localizedDate(item.given.date),
               <Status key="v" value={localizedStatus(item.status)} tone={toneFor(item.status)} />,
             ])}
           />
@@ -638,8 +640,8 @@ function Family({ record }: { record?: string | undefined }) {
             rows={home.map((item) => [
               item.n,
               item.n,
-              localizedDate(item.rec?.date ?? item.start),
-              <Status key="v" value={localizedStatus(item.status)} tone={toneFor(item.status)} />,
+              localizedDate(item.date),
+              <Status key="v" value={localizedStatus("COMPLETED")} tone="green" />,
             ])}
           />
         )}

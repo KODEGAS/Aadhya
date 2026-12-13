@@ -625,7 +625,8 @@ Use synthetic healthcare data only in development, testing, research, and demons
 ## 27. UI workspace
 
 - Follow [DESIGN.md](DESIGN.md) for the portal visual system.
-- The Next.js App Router entry points and Tailwind theme live in `apps/web/src/app/`. Shared UI, portal screens, and preview state live in `apps/web/src/ui/`.
-- Reuse synthetic fixture data in `apps/web/src/lib/demo/` and CHDR utilities in `apps/web/src/lib/chdr/`. The integrated Next.js demo loads scoped records from its API. The legacy Vite preview uses browser-local state. Never enter real patient data in either demo.
+- The Next.js App Router entry points and Tailwind theme live in `apps/web/src/app/`. Shared UI, portal screens, and authenticated workspace state live in `apps/web/src/ui/`.
+- `apps/web/src/app/page.tsx` serves the public landing page. Keep its sections, language and portal previews, onboarding walkthrough, and scoped styles in `apps/web/src/ui/landing/`. Use fictional landing fixtures and route Get started to `/login`.
+- The Next.js workspace loads scoped records from its API and starts without fixture records. Reuse CHDR utilities in `apps/web/src/lib/chdr/`. The legacy Vite preview and tests can use synthetic fixtures in `apps/web/src/lib/demo/`. Use synthetic healthcare data for local verification.
 - Place custom illustrations and avatars in `apps/web/public/assets/`, the frontend’s `public/assets/` directory. Use `@phosphor-icons/react` for navigation, status, and actions. Give icon-only controls accessible names.
 - Whenever you can execute commands, start the dev server, or inspect the UI in a browser directly, do so autonomously without asking first. Run the Next.js frontend and verify the affected workflows at desktop and mobile widths.

@@ -23,9 +23,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
-@Profile("demo")
+@Profile("workspace")
 class DemoTokens {
-    private static final String AUDIENCE = "adhya-demo-api";
+    private static final String AUDIENCE = "adhya-workspace-api";
     private static final long ACCESS_SECONDS = 300;
     private final RSAKey key;
     private final String issuer;
@@ -35,11 +35,11 @@ class DemoTokens {
     DemoTokens(JdbcClient db,
                @Value("${IAM_ISSUER:http://127.0.0.1:3000/api/v1/auth}") String issuer,
                @Value("${ADHYA_IAM_KEY_FILE:}") String path,
-               @Value("${ADHYA_DEMO_GATEWAY_KEY}") String gatewayKey) {
+               @Value("${ADHYA_GATEWAY_KEY}") String gatewayKey) {
         this.db = db;
         this.issuer = issuer;
         Path target = path.isBlank()
-            ? Path.of(System.getProperty("java.io.tmpdir"), "adhya-demo-" + hash(gatewayKey).substring(0,20) + ".jwk")
+            ? Path.of(System.getProperty("java.io.tmpdir"), "adhya-workspace-" + hash(gatewayKey).substring(0,20) + ".jwk")
             : Path.of(path);
         this.key = readOrCreateKey(target);
     }
@@ -68,7 +68,12 @@ class DemoTokens {
     Map<String,Object> jwks() { return new JWKSet(key.toPublicJWK()).toJSONObject(); }
 
     @Transactional
-    Map<String,Object> issue(UUID user) {
+    Map<String,Object> issue(UUID user, long version) {
+        boolean current = db.sql("""
+            SELECT id FROM iam_users WHERE id=? AND auth_version=? AND enabled AND NOT locked
+                AND NOT password_change_required FOR SHARE
+            """).params(user, version).query(UUID.class).optional().isPresent();
+        if (!current) throw unauthorized();
         UUID session = UUID.randomUUID();
         db.sql("""
             INSERT INTO iam_sessions(id,user_id,expires_at) VALUES (?, ?, now()+interval '8 hours')

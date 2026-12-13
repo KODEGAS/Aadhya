@@ -4,6 +4,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
@@ -16,19 +18,24 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 @Service
-@Profile("demo")
+@Profile("workspace")
 class DemoIdentity implements ApplicationRunner {
-    private static final String SESSION_USER = "adhya.demo.identity";
-    private static final String CLUB = "Borella MOH Clinic";
+    private static final String SESSION_USER = "adhya.workspace.identity";
+    private static final String SESSION_VERSION = "adhya.workspace.version";
+    private static final Duration SESSION_MAX = Duration.ofHours(8);
     private static final String USERS = """
-        SELECT u.id, u.email, u.display_name, u.clinic, u.demo_persona, u.demo_patient_id,
-               u.enabled, u.locked, u.last_login_at, r.code
+        SELECT u.id, u.email, u.display_name, u.clinic, u.patient_id, u.patient_opd, u.demo_persona IS NOT NULL AS legacy_demo,
+               u.enabled, u.locked, u.last_login_at, u.password_change_required, u.auth_version, r.code
         FROM iam_users u
         JOIN iam_user_roles ur ON ur.user_id = u.id
         JOIN iam_roles r ON r.id = ur.role_id
@@ -38,43 +45,40 @@ class DemoIdentity implements ApplicationRunner {
     private final PasswordEncoder passwords;
     private final DemoTokens tokens;
     private final byte[] gatewayKey;
-    private final String demoPassword;
+    private final String dummyPasswordHash;
+    private final String bootstrapEmail;
+    private final String bootstrapPassword;
+    private final RestClient clinical;
 
     DemoIdentity(JdbcClient db, PasswordEncoder passwords, DemoTokens tokens,
-                 @Value("${ADHYA_DEMO_GATEWAY_KEY}") String gatewayKey,
-                 @Value("${ADHYA_DEMO_PASSWORD}") String demoPassword) {
-        if (gatewayKey.length() < 32 || demoPassword.length() < 12) {
-            throw new IllegalArgumentException("Configure a random demo gateway key and demo password.");
-        }
+                 @Value("${ADHYA_GATEWAY_KEY}") String gatewayKey,
+                 @Value("${ADHYA_BOOTSTRAP_EMAIL:}") String bootstrapEmail,
+                 @Value("${ADHYA_BOOTSTRAP_PASSWORD:}") String bootstrapPassword,
+                 @Value("${ADHYA_API_URL:http://127.0.0.1:8080}") String apiUrl) {
+        if (gatewayKey.length() < 32) throw new IllegalArgumentException("A random gateway key is required.");
         this.db = db;
         this.passwords = passwords;
         this.tokens = tokens;
         this.gatewayKey = gatewayKey.getBytes(StandardCharsets.UTF_8);
-        this.demoPassword = demoPassword;
+        this.bootstrapEmail = bootstrapEmail;
+        this.bootstrapPassword = bootstrapPassword;
+        this.dummyPasswordHash = passwords.encode(UUID.randomUUID().toString());
+        var http = java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+        var factory = new JdkClientHttpRequestFactory(http);
+        factory.setReadTimeout(Duration.ofSeconds(5));
+        this.clinical = RestClient.builder().baseUrl(apiUrl).requestFactory(factory)
+            .defaultHeader("X-Adhya-Gateway", gatewayKey).build();
     }
 
     @Override
     @Transactional
     public void run(org.springframework.boot.ApplicationArguments args) {
-        seed("mother", "Kamala Perera", CLUB, "PATIENT", "m1");
-        seed("clinical", "Dr. Asela Ranasinghe", CLUB, "DOCTOR", null);
-        seed("midwife", "N. Jayawardena", CLUB, "MIDWIFE", null);
-        seed("admin", "Ruwan Dissanayake", "Regional office", "ADMIN", null);
-    }
-
-    private void seed(String persona, String name, String clinic, String role, String patient) {
-        var existing = find("u.demo_persona = ?", persona);
-        if (existing == null) {
-            createAccount(name, persona + "@demo.adhya.test", clinic, role, persona, patient);
-        } else {
-            // Only the four launcher accounts use the workbench-generated password.
-            var hash = db.sql("SELECT password_hash FROM iam_users WHERE id = ?")
-                .param(existing.id()).query(String.class).single();
-            if (!passwords.matches(demoPassword, hash)) {
-                db.sql("UPDATE iam_users SET password_hash = ? WHERE id = ?")
-                    .params(passwords.encode(demoPassword), existing.id()).update();
-            }
-        }
+        db.sql("LOCK TABLE iam_users IN SHARE ROW EXCLUSIVE MODE").update();
+        if (db.sql("SELECT EXISTS(SELECT 1 FROM iam_users)").query(Boolean.class).single()) return;
+        if (!bootstrapEmail.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+") || bootstrapEmail.length() > 254
+            || bootstrapPassword.length() < 15 || bootstrapPassword.length() > 128)
+            throw new IllegalStateException("Set the initial administrator email and a 15–128 character password.");
+        createAccount("Administrator", bootstrapEmail, "Unassigned", "ADMIN", bootstrapPassword, null, null);
     }
 
     void requireGateway(HttpServletRequest request) {
@@ -84,7 +88,7 @@ class DemoIdentity implements ApplicationRunner {
         }
     }
 
-    User current(HttpServletRequest request) {
+    User session(HttpServletRequest request) {
         requireGateway(request);
         HttpSession session = request.getSession(false);
         Object account = session == null ? null : session.getAttribute(SESSION_USER);
@@ -92,9 +96,20 @@ class DemoIdentity implements ApplicationRunner {
         if (account == null && authorization != null && authorization.startsWith("Bearer "))
             account = tokens.subject(authorization.substring(7));
         User user = account instanceof UUID id ? find("u.id = ?", id) : null;
-        if (user == null || !user.enabled() || user.locked()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Choose a demo account to continue.");
+        if (user == null || !user.enabled() || user.locked() || user.personaDisabled()
+                || (session != null && session.getAttribute(SESSION_USER) != null
+                    && (!Long.valueOf(user.version()).equals(session.getAttribute(SESSION_VERSION))
+                        || Instant.ofEpochMilli(session.getCreationTime()).plus(SESSION_MAX).isBefore(Instant.now())))) {
+            if (session != null) session.invalidate();
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please sign in to continue.");
         }
+        return user;
+    }
+
+    User current(HttpServletRequest request) {
+        User user = session(request);
+        if (user.passwordChangeRequired())
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Change your temporary password to continue.");
         return user;
     }
 
@@ -107,36 +122,40 @@ class DemoIdentity implements ApplicationRunner {
         return user;
     }
 
-    User login(HttpServletRequest request, String persona, String email, String password) {
+    User login(HttpServletRequest request, String email, String password) {
+        User user = authenticate(request, email, password);
+        establish(request, user);
+        return user;
+    }
+
+    User authenticate(HttpServletRequest request, String email, String password) {
         requireGateway(request);
-        if (persona == null && db.sql("""
-            SELECT count(*) FROM iam_audit_events WHERE event_type='LOGIN' AND outcome='DENIED'
-                AND occurred_at > now()-interval '1 minute'
-            """).query(Integer.class).single() >= 12) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Try again in a minute.");
-        }
-        User user = persona == null ? find("u.email = ?", email.toLowerCase(Locale.ROOT))
-            : find("u.demo_persona = ?", persona);
-        boolean allowed = user != null && user.enabled() && !user.locked();
-        if (allowed && persona == null) {
-            String hash = db.sql("SELECT password_hash FROM iam_users WHERE id = ?")
-                .param(user.id()).query(String.class).single();
-            allowed = passwords.matches(password, hash);
-        }
+        String normalized = email.strip().toLowerCase(Locale.ROOT);
+        String accountKey = loginKey(normalized);
+        db.sql("DELETE FROM iam_login_attempts WHERE expires_at <= now()").update();
+        int attempts = db.sql("""
+            INSERT INTO iam_login_attempts(account_key,attempts,expires_at) VALUES (?,1,now()+interval '5 minutes')
+            ON CONFLICT (account_key) DO UPDATE SET attempts=iam_login_attempts.attempts+1
+            RETURNING attempts
+            """).param(accountKey).query(Integer.class).single();
+        if (attempts > 8)
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Too many attempts. Try again in five minutes.");
+        User user = find("u.email = ?", normalized);
+        String hash = user == null ? dummyPasswordHash : passwordHash(user.id());
+        boolean allowed = passwords.matches(password, hash) && user != null
+            && user.enabled() && !user.locked() && !user.personaDisabled();
         if (!allowed) {
             audit(null, "LOGIN", "DENIED", null, request);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Sign-in was unsuccessful.");
         }
-        HttpSession previous = request.getSession(false);
-        if (previous != null) previous.invalidate();
-        request.getSession(true).setAttribute(SESSION_USER, user.id());
+        db.sql("DELETE FROM iam_login_attempts WHERE account_key = ?").param(accountKey).update();
         db.sql("UPDATE iam_users SET last_login_at = now() WHERE id = ?").param(user.id()).update();
         audit(user.id(), "LOGIN", "SUCCESS", "Session", request);
         return user;
     }
 
     void logout(HttpServletRequest request) {
-        User user = current(request);
+        User user = session(request);
         HttpSession browser = request.getSession(false);
         if (browser != null) browser.invalidate();
         String authorization = request.getHeader("Authorization");
@@ -144,37 +163,92 @@ class DemoIdentity implements ApplicationRunner {
         audit(user.id(), "LOGOUT", "SUCCESS", "Session", request);
     }
 
+    @Transactional
+    User changePassword(String currentPassword, String newPassword, HttpServletRequest request) {
+        User user = session(request);
+        if (request.getSession(false) == null || newPassword.equals(currentPassword)
+                || !passwords.matches(currentPassword, passwordHash(user.id())))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Check your current password and choose a different new password.");
+        int changed = db.sql("""
+            UPDATE iam_users SET password_hash=?, password_change_required=false, auth_version=auth_version+1,
+              credentials_changed_at=now() WHERE id=? AND auth_version=? AND enabled AND NOT locked
+            """).params(passwords.encode(newPassword), user.id(), user.version()).update();
+        if (changed != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "Account settings changed. Sign in again.");
+        revokeTokens(user.id());
+        var updated = find("u.id = ?", user.id());
+        establish(request, updated);
+        audit(user.id(), "PASSWORD_CHANGE", "SUCCESS", "User/" + user.id(), request);
+        return updated;
+    }
+
+    private static void establish(HttpServletRequest request, User user) {
+        HttpSession previous = request.getSession(false);
+        if (previous != null) previous.invalidate();
+        HttpSession next = request.getSession(true);
+        next.setAttribute(SESSION_USER, user.id());
+        next.setAttribute(SESSION_VERSION, user.version());
+    }
+
+    private String passwordHash(UUID id) {
+        return db.sql("SELECT password_hash FROM iam_users WHERE id = ?").param(id).query(String.class).single();
+    }
+
+    private static String loginKey(String email) {
+        try {
+            return java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(email.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
     List<Map<String, Object>> users() {
-        return db.sql(USERS + " ORDER BY u.created_at, u.email LIMIT 200")
+        return db.sql(USERS + " WHERE u.demo_persona IS NULL ORDER BY u.created_at, u.email LIMIT 200")
             .query((rs, row) -> readUser(rs)).list().stream().map(User::view).toList();
     }
 
     @Transactional
-    User create(String name, String email, String clinic, String role, HttpServletRequest request) {
+    User create(String name, String email, String clinic, String role, String password, String patientOpd,
+                HttpServletRequest request) {
         User actor = admin(request);
-        User user = createAccount(name, email, clinic, role, null, null);
+        String patientId = assignment(role, clinic, patientOpd);
+        User user = createAccount(name, email, clinic, role, password, patientId, patientId == null ? null : patientOpd);
         audit(actor.id(), "CREATE", "SUCCESS", "User/" + user.id(), request);
         return user;
     }
 
     @Transactional
     User edit(UUID id, String name, String email, String clinic, String role, Boolean enabled,
+              String password, String patientOpd,
               HttpServletRequest request) {
         User actor = admin(request);
         db.sql("SELECT id FROM iam_users WHERE id = ? FOR UPDATE").param(id).query(UUID.class).optional();
         User target = find("u.id = ?", id);
-        if (target == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        if ((actor.id().equals(id) && (Boolean.FALSE.equals(enabled)
-                || role != null && !role.equals("ADMIN")))
-                || (target.persona() != null && role != null && !role.equals(target.role()))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "This change would break a demo sign-in.");
+        if (target == null || target.personaDisabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        if (actor.id().equals(id) && (Boolean.FALSE.equals(enabled) || password != null
+                || role != null && !role.equals("ADMIN"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "You cannot suspend, demote, or reset your own account here.");
         }
+        String nextRole = role == null ? target.role() : role;
+        String nextClinic = clinic == null ? target.clinic() : clinic;
+        String nextOpd = nextRole.equals("PATIENT") ? (patientOpd == null ? target.patientOpd() : patientOpd) : null;
+        boolean assignmentChanged = !nextRole.equals(target.role()) || !java.util.Objects.equals(nextClinic, target.clinic())
+            || !java.util.Objects.equals(nextOpd, target.patientOpd());
+        String nextPatient = assignmentChanged ? assignment(nextRole, nextClinic, nextOpd) : target.patientId();
+        boolean revoke = assignmentChanged || enabled != null || password != null
+            || email != null && !email.equalsIgnoreCase(target.email());
         db.sql("""
             UPDATE iam_users SET display_name = coalesce(?,display_name), email = coalesce(?,email),
-              clinic = coalesce(?,clinic), enabled = coalesce(?,enabled), updated_at = now() WHERE id = ?
-            """).params(name, email == null ? null : email.toLowerCase(Locale.ROOT), clinic, enabled, id).update();
+              clinic=?, enabled=coalesce(?,enabled), patient_id=?, patient_opd=?,
+              password_hash=coalesce(?,password_hash), password_change_required=password_change_required OR ?,
+              auth_version=auth_version+?, updated_at=now() WHERE id=?
+            """).params(name, email == null ? null : email.toLowerCase(Locale.ROOT), nextClinic, enabled,
+                nextPatient, nextOpd, password == null ? null : passwords.encode(password), password != null,
+                revoke ? 1 : 0, id).update();
         if (role != null && !role.equals(target.role())) assign(id, role);
-        audit(actor.id(), enabled == null ? "UPDATE" : enabled ? "REACTIVATE" : "SUSPEND",
+        if (revoke) revokeTokens(id);
+        String change = password != null ? "PASSWORD_RESET" : enabled == null ? "UPDATE" : enabled ? "REACTIVATE" : "SUSPEND";
+        audit(actor.id(), change,
             "SUCCESS", "User/" + id, request);
         return find("u.id = ?", id);
     }
@@ -195,17 +269,45 @@ class DemoIdentity implements ApplicationRunner {
                 "actor", rs.getString("actor"), "role", uiRole(rs.getString("role")))).list();
     }
 
-    private User createAccount(String name, String email, String clinic, String role,
-                               String persona, String patient) {
+    private User createAccount(String name, String email, String clinic, String role, String password,
+                               String patient, String patientOpd) {
         UUID id = UUID.randomUUID();
         db.sql("""
-            INSERT INTO iam_users(id, username, email, password_hash, display_name, clinic, demo_persona, demo_patient_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """).params(id, id.toString(), email.toLowerCase(Locale.ROOT), passwords.encode(demoPassword),
-                name, clinic, persona, patient).update();
+            INSERT INTO iam_users(id, username, email, password_hash, display_name, clinic, patient_id,
+              patient_opd, password_change_required)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, true)
+            """).params(id, id.toString(), email.toLowerCase(Locale.ROOT), passwords.encode(password),
+                name, clinic, patient, patientOpd).update();
         assign(id, role);
         return find("u.id = ?", id);
     }
+
+    private String assignment(String role, String clinic, String opd) {
+        if (role.equals("ADMIN") && "Unassigned".equals(clinic)) return null;
+        if (clinic == null || clinic.isBlank() || role.equals("PATIENT") && (opd == null || opd.isBlank()))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Assign a clinic and, for patients, a maternal OPD number.");
+        try {
+            var match = clinical.get().uri(builder -> builder.path("/api/v1/internal/workspace/assignment")
+                .queryParam("clinic", clinic).queryParam("opd", role.equals("PATIENT") ? opd : "")
+                .build()).retrieve().body(Assignment.class);
+            if (match == null || role.equals("PATIENT") && match.patientId() == null)
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Check the clinic and maternal OPD number.");
+            return match.patientId();
+        } catch (RestClientResponseException error) {
+            if (error.getStatusCode().value() == 404)
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Check the clinic and maternal OPD number.");
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Could not verify the clinic assignment.");
+        } catch (RestClientException error) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Could not verify the clinic assignment.");
+        }
+    }
+
+    private void revokeTokens(UUID id) {
+        db.sql("UPDATE iam_sessions SET revoked_at=now(), revoke_reason='ACCOUNT_CHANGE' WHERE user_id=? AND revoked_at IS NULL")
+            .param(id).update();
+    }
+
+    private record Assignment(String patientId) {}
 
     private void assign(UUID id, String role) {
         String code = switch (role) {
@@ -235,9 +337,10 @@ class DemoIdentity implements ApplicationRunner {
     private static User readUser(java.sql.ResultSet rs) throws java.sql.SQLException {
         var lastLogin = rs.getObject("last_login_at", OffsetDateTime.class);
         return new User(rs.getObject("id", UUID.class), rs.getString("email"), rs.getString("display_name"),
-            rs.getString("clinic"), uiRole(rs.getString("code")), rs.getString("demo_persona"),
-            rs.getString("demo_patient_id"), rs.getBoolean("enabled"), rs.getBoolean("locked"),
-            lastLogin == null ? null : lastLogin.toInstant());
+            rs.getString("clinic"), uiRole(rs.getString("code")), rs.getBoolean("legacy_demo"),
+            rs.getString("patient_id"), rs.getString("patient_opd"), rs.getBoolean("enabled"), rs.getBoolean("locked"),
+            lastLogin == null ? null : lastLogin.toInstant(), rs.getBoolean("password_change_required"),
+            rs.getLong("auth_version"));
     }
 
     private static String uiRole(String code) {
@@ -248,8 +351,9 @@ class DemoIdentity implements ApplicationRunner {
         };
     }
 
-    record User(UUID id, String email, String name, String clinic, String role, String persona,
-                String patientId, boolean enabled, boolean locked, Instant lastLogin) {
+    record User(UUID id, String email, String name, String clinic, String role, boolean personaDisabled,
+                String patientId, String patientOpd, boolean enabled, boolean locked, Instant lastLogin,
+                boolean passwordChangeRequired, long version) {
         Map<String, Object> view() {
             Map<String, Object> api = new LinkedHashMap<>();
             api.put("id", id);
@@ -260,7 +364,8 @@ class DemoIdentity implements ApplicationRunner {
             api.put("status", enabled && !locked ? "ACTIVE" : "SUSPENDED");
             api.put("lastLogin", lastLogin == null ? "" : lastLogin.toString());
             api.put("patientId", patientId);
-            api.put("persona", persona);
+            api.put("patientOpd", patientOpd);
+            api.put("passwordChangeRequired", passwordChangeRequired);
             return api;
         }
     }

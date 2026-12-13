@@ -32,10 +32,10 @@ server:
       timeout: 30m
       tracking-modes: cookie
       cookie:
-        name: ADHYA_DEMO
+        name: ADHYA_SESSION
         http-only: true
         secure: ${IAM_COOKIE_SECURE:false}
-        same-site: lax
+        same-site: strict
 
 management:
   endpoints:

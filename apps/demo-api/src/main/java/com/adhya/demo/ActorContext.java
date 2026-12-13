@@ -21,7 +21,7 @@ class ActorContext {
     private final RestClient identity;
 
     ActorContext(@Value("${adhya.iam-url}") String authority, @Value("${adhya.gateway-key}") String key) {
-        if (key.length() < 32) throw new IllegalArgumentException("A random demo gateway key is required.");
+        if (key.length() < 32) throw new IllegalArgumentException("A random gateway key is required.");
         this.key = key;
         this.identity = client(authority);
     }
@@ -33,30 +33,35 @@ class ActorContext {
         return RestClient.builder().requestFactory(factory).baseUrl(base).build();
     }
 
-    Actor identity(HttpServletRequest request) {
+    void requireGateway(HttpServletRequest request) {
         String supplied = request.getHeader("X-Adhya-Gateway");
         if (supplied == null || !MessageDigest.isEqual(
                 key.getBytes(StandardCharsets.UTF_8), supplied.getBytes(StandardCharsets.UTF_8))) {
             throw ApiProblem.forbidden();
         }
+    }
+
+    Actor identity(HttpServletRequest request) {
+        requireGateway(request);
         String cookie = request.getHeader("Cookie");
         String bearer = request.getHeader("Authorization");
-        if (cookie == null && bearer == null) throw new ApiProblem(HttpStatus.UNAUTHORIZED, "Choose a demo account.");
+        if (cookie == null && bearer == null) throw new ApiProblem(HttpStatus.UNAUTHORIZED, "Please sign in.");
         try {
-            var actor = identity.get().uri("/internal/demo/session")
+            var actor = identity.get().uri("/internal/workspace/session")
                 .header("X-Adhya-Gateway", key).headers(headers -> {
                     if (cookie != null) headers.set("Cookie",cookie);
                     if (bearer != null) headers.set("Authorization",bearer);
                 })
                 .header("X-Request-Id", requestId(request)).retrieve().body(Actor.class);
-            if (actor == null) throw new ApiProblem(HttpStatus.UNAUTHORIZED, "Choose a demo account.");
+            if (actor == null) throw new ApiProblem(HttpStatus.UNAUTHORIZED, "Please sign in.");
             return actor;
         } catch (RestClientResponseException ex) {
             if (ex.getStatusCode().value() == 401)
-                throw new ApiProblem(HttpStatus.UNAUTHORIZED, "Choose a demo account.");
-            throw ApiProblem.unavailable("Demo identity is temporarily unavailable.");
+                throw new ApiProblem(HttpStatus.UNAUTHORIZED, "Please sign in.");
+            if (ex.getStatusCode().value() == 403) throw ApiProblem.forbidden();
+            throw ApiProblem.unavailable("Identity is temporarily unavailable.");
         } catch (ResourceAccessException ex) {
-            throw ApiProblem.unavailable("Demo identity is temporarily unavailable.");
+            throw ApiProblem.unavailable("Identity is temporarily unavailable.");
         }
     }
 

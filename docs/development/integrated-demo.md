@@ -1,5 +1,7 @@
 # Run the integrated Adhya demo
 
+This guide describes the earlier `feature/integrated-adhya-demo` branch. Use the [local workspace guide](local-workspace.md) for the authenticated system on the current branch.
+
 The four Next.js portals use synthetic records with PostgreSQL, WSO2 FHIR R4, and Kafka. The browser role picker opens one of four fixed demo accounts through IAM. All demo services bind to loopback.
 
 ## Start on Windows

@@ -1,0 +1,11 @@
+# Adhya roadmap
+- [x] Phase 1: design system, demo sign-in, mother/clinical/admin portals (core pages), demo fixtures
+- [ ] Real sign-in & role enforcement (needs decision: Lovable Cloud vs Go API auth)
+- [ ] Connect Go API (needs repo handler review / backend URL)
+- [x] Ultrasound, delivery, postpartum care
+- [x] Reports, clinics
+- [ ] Remaining pages: registration, pregnancy assessments, notifications, AI assistance
+- [ ] CHDR midwife frontend: registration, birth, visits, feeding, supplements, vaccines, growth, screening, development, dental, risks, special care, follow-ups, appointments, notifications and reports.
+- [ ] CHDR English, Sinhala and Tamil interface and questionnaire translations (clinical translation review required before production).
+- [ ] Verify WHO charts and frontend workflows with tests and browser checks.
+- [ ] Real CHDR persistence, authentication and server-enforced permissions — deferred by user: no backend for now; preview entries must remain temporary.

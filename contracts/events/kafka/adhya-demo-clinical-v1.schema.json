@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.test/adhya-demo/clinical-event-v1",
+  "title": "Adhya synthetic clinical event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["eventId", "schemaVersion", "eventType", "occurredAt", "fhirPatientId", "recordType", "recordId", "action", "correlationId"],
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid" },
+    "schemaVersion": { "const": 1 },
+    "eventType": {
+      "enum": ["clinical.patient.upserted", "clinical.observation.recorded", "clinical.delivery.recorded", "ops.appointment.recorded", "ops.chdr.recorded"]
+    },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "fhirPatientId": { "type": "string", "pattern": "^(mother|child)-[A-Za-z0-9.-]+$" },
+    "correlationId": { "type": "string", "format": "uuid" },
+    "fhirChildId": { "type": "string", "pattern": "^child-[A-Za-z0-9.-]+$" },
+    "recordType": { "type": "string", "minLength": 1, "maxLength": 32 },
+    "recordId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "action": { "enum": ["CREATE", "UPDATE", "COLLECTION"] }
+  }
+}

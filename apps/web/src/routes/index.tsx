@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Baby, HeartPulse, ShieldCheck, Stethoscope, UserCog } from "lucide-react";
+import { Baby, ClipboardList, Stethoscope, UserCog } from "lucide-react";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -39,6 +39,13 @@ const accounts = [
     desc: "Patient registry, risk alerts, observations and today's clinic.",
   },
   {
+    to: "/midwife",
+    icon: ClipboardList,
+    title: "Midwife portal",
+    who: "Public Health Midwife · PHM",
+    desc: "Child registration, growth charts, vaccinations, assessments and follow-ups.",
+  },
+  {
     to: "/admin",
     icon: UserCog,
     title: "Administration",
@@ -52,8 +59,8 @@ function SignIn() {
     <div className="grid min-h-screen lg:grid-cols-[1.1fr_1fr]">
       <section className="relative hidden flex-col justify-between overflow-hidden bg-sidebar p-12 text-sidebar-foreground lg:flex">
         <div className="flex items-center gap-2">
-          <span className="grid size-10 place-items-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-            <HeartPulse className="size-5" />
+          <span className="grid size-10 place-items-center rounded-lg bg-white">
+            <img src="/assets/aadhya-mark.png" alt="" width={30} height={30} />
           </span>
           <span className="font-display text-xl font-semibold">Adhya</span>
         </div>

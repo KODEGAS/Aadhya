@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { BarChart3, BellRing, Building2, LayoutDashboard, Sprout } from "lucide-react";
+import { BarChart3, BellRing, Building2, LayoutDashboard, Sprout, Users } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { alerts } from "@/lib/demo/fixtures";
 
@@ -11,6 +11,7 @@ export const Route = createFileRoute("/clinical")({
       alertCount={alerts.filter((a) => !a.acknowledged && a.severity !== "INFO").length}
       nav={[
         { to: "/clinical", label: "Dashboard", icon: LayoutDashboard, exact: true },
+        { to: "/clinical/patients", label: "Patient registry", icon: Users },
         { to: "/clinical/pregnancies", label: "Pregnancies", icon: Sprout },
         { to: "/clinical/alerts", label: "Clinical alerts", icon: BellRing },
         { to: "/clinical/clinics", label: "Clinics", icon: Building2 },

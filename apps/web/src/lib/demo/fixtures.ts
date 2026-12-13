@@ -1053,29 +1053,28 @@ export const clinics: Clinic[] = [
   },
 ];
 
-export function clinicSummary(clinicName: string) {
-  const ms = mothers.filter((m) => m.clinic === clinicName);
+export function clinicSummary(clinicName: string, patientRows = mothers, visitRows = appointments) {
+  const ms = patientRows.filter((m) => m.clinic === clinicName);
   const ids = new Set(ms.map((m) => m.id));
   return {
     mothers: ms.length,
     highRisk: ms.filter((m) => m.risk === "HIGH").length,
-    upcoming: appointments.filter((a) => a.clinic === clinicName && a.status === "SCHEDULED")
-      .length,
-    missed: appointments.filter((a) => a.clinic === clinicName && a.status === "MISSED").length,
+    upcoming: visitRows.filter((a) => a.clinic === clinicName && a.status === "SCHEDULED").length,
+    missed: visitRows.filter((a) => a.clinic === clinicName && a.status === "MISSED").length,
     patientIds: ids,
   };
 }
 
-export function riskBreakdown() {
-  const active = pregnancies.filter((p) => p.status === "ACTIVE");
+export function riskBreakdown(entries = pregnancies) {
+  const active = entries.filter((p) => p.status === "ACTIVE");
   return (["LOW", "MODERATE", "HIGH"] as const).map((r) => ({
     risk: r,
     count: active.filter((p) => p.risk === r).length,
   }));
 }
 
-export function attendanceRate() {
-  const done = appointments.filter((a) => a.status === "COMPLETED").length;
-  const missed = appointments.filter((a) => a.status === "MISSED").length;
+export function attendanceRate(entries = appointments) {
+  const done = entries.filter((a) => a.status === "COMPLETED").length;
+  const missed = entries.filter((a) => a.status === "MISSED").length;
   return done + missed === 0 ? 0 : Math.round((done / (done + missed)) * 100);
 }

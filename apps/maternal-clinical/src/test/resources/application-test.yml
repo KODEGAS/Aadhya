@@ -9,3 +9,4 @@ spring:
 adhya:
   iam-url: http://127.0.0.1:8081
   gateway-key: test-gateway-key-123456789012345678901234
+  events-topic: test-events

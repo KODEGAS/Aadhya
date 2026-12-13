@@ -71,7 +71,10 @@ async function gateway(request: NextRequest, { params }: Context) {
   const isIam =
     domain === "auth" || (domain === "admin" && ["users", "iam-audit"].includes(action ?? ""));
   const isCareOps =
-    (domain === "alerts" || domain === "notifications" || domain === "appointments" || domain === "medications") &&
+    (domain === "alerts" ||
+      domain === "notifications" ||
+      domain === "appointments" ||
+      domain === "medications") &&
     !!process.env["ADHYA_CARE_OPS_URL"];
   const clinicalChildWorkflow =
     domain === "children" && (segments[2] === "overview" || segments[2] === "chdr");

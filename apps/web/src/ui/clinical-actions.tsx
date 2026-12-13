@@ -179,7 +179,10 @@ export function ClinicalAction({
         path = "/appointments";
         break;
       case "medication":
-        path = "/medications";
+        path = `/patients/${patientId}/medication-requests`;
+        body["medication"] = body["name"];
+        body["dosage"] = body["dose"];
+        body["pregnancyId"] = pregnancyId;
         break;
       default:
         path = `/pregnancies/${pregnancyId}/${kind === "ultrasound" ? "ultrasounds" : kind === "postpartum" ? "postpartum-visits" : kind}`;

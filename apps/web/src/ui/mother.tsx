@@ -15,7 +15,7 @@ import {
   PillIcon,
   ShieldCheckIcon,
 } from "@phosphor-icons/react";
-import { eddFromLmp, gestationalAge, trimester } from "@/lib/demo/fixtures";
+import { eddFromLmp, gestationalAge, trimester, type Medication } from "@/lib/demo/fixtures";
 import { deriveGrowth, exactAge } from "@/lib/chdr/rules";
 import { Card, Empty, Heading, IconTile, Stat, Status, Table, Tabs, date } from "./components";
 import { Trend } from "./charts";
@@ -335,8 +335,36 @@ function Journey() {
 }
 
 function Medicines() {
-  const { meds } = useMotherData();
+  const { meds, identity } = useMotherData();
+  const { mutate } = useWorkspace();
+  const [busyId, setBusyId] = useState<string>();
+  const [error, setError] = useState("");
   const [filter, setFilter] = useState<"all" | "pending" | "collected">("all");
+
+  async function collect(item: Medication) {
+    if (!identity.patientId || !item.fhirRequestId || busyId) return;
+    setBusyId(item.id);
+    setError("");
+    try {
+      const now = new Date();
+      const slotStart = now.toISOString();
+      const slotEnd = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
+      if (item.collectionId) {
+        await mutate(`/medication-collections/${item.collectionId}/collect`, "POST");
+      } else {
+        await mutate("/medication-collections", "POST", {
+          fhirPatientId: identity.patientId,
+          medicationRequestFhirId: item.fhirRequestId,
+          slotStart,
+          slotEnd,
+        });
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not update collection status.");
+    } finally {
+      setBusyId(undefined);
+    }
+  }
   return (
     <>
       <Heading
@@ -354,7 +382,7 @@ function Medicines() {
           onChange={setFilter}
         />
         <Table
-          header={["Medicine", "Dose", "Frequency", "Dates", "Collection"]}
+          header={["Medicine", "Dose", "Frequency", "Dates", "Collection", "Action"]}
           rows={meds
             .filter((item) => filter === "all" || item.collected === (filter === "collected"))
             .map((item) => [
@@ -368,8 +396,27 @@ function Medicines() {
                 value={item.collected ? "Collected" : "To collect"}
                 tone={item.collected ? "green" : "amber"}
               />,
+              item.collected || !item.fhirRequestId ? null : (
+                <button
+                  className="button secondary"
+                  type="button"
+                  disabled={busyId !== undefined}
+                  onClick={() => void collect(item)}
+                >
+                  {busyId === item.id
+                    ? "Saving…"
+                    : item.collectionId
+                      ? "Collect"
+                      : "Book collection"}
+                </button>
+              ),
             ])}
         />
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
       </Card>
     </>
   );

@@ -10,6 +10,30 @@ permissions:
   contents: read
 
 jobs:
+  demo-tests:
+    name: Demo unit and UI checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify demo services
+        run: |
+          mvn -B -f apps/iam/pom.xml verify
+          mvn -B -f apps/demo-api/pom.xml verify
+      - name: Verify portals
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run typecheck:ui
+          npm test
+          npm run build
+
   repository-validation:
     name: Repository validation
     runs-on: ubuntu-latest

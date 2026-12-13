@@ -35,6 +35,7 @@ obj/
 *.sqlite3
 docker-data/
 postgres-data/
+.adhya-demo/
 
 # Secrets / certificates
 *.pem

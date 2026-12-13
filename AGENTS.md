@@ -621,3 +621,11 @@ Treat the four-member allocation as ownership guidance, not as a reason to creat
 ### 26.7 Synthetic data and readiness
 
 Use synthetic healthcare data only in development, testing, research, and demonstrations. Seed data must be deterministic, clearly labeled, and structurally representative without containing real patient data. Do not describe frontend fixtures or session-only UI state as a backend record, persisted clinical data, or a completed API. Before claiming a backend capability is implemented, point to its service/API, migration or FHIR profile, authorization path, tests, and operational configuration.
+
+## 27. UI workspace
+
+- Follow [DESIGN.md](DESIGN.md) for the portal visual system.
+- The Next.js App Router entry points and Tailwind theme live in `apps/web/src/app/`. Shared UI, portal screens, and preview state live in `apps/web/src/ui/`.
+- Reuse synthetic fixture data in `apps/web/src/lib/demo/` and CHDR utilities in `apps/web/src/lib/chdr/`. The integrated Next.js demo loads scoped records from its API. The legacy Vite preview uses browser-local state. Never enter real patient data in either demo.
+- Place custom illustrations and avatars in `apps/web/public/assets/`, the frontend’s `public/assets/` directory. Use `@phosphor-icons/react` for navigation, status, and actions. Give icon-only controls accessible names.
+- Whenever you can execute commands, start the dev server, or inspect the UI in a browser directly, do so autonomously without asking first. Run the Next.js frontend and verify the affected workflows at desktop and mobile widths.

@@ -1,6 +1,6 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useState, type ComponentType, type ReactNode } from "react";
-import { Bell, HeartPulse, LogOut, Menu, X } from "lucide-react";
+import { Bell, LogOut, Menu, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export interface NavItem {
@@ -27,8 +27,8 @@ export function AppShell({ portalLabel, nav, user, alertCount = 0 }: AppShellPro
   const sidebar = (
     <nav className="flex h-full flex-col gap-1 bg-sidebar p-4 text-sidebar-foreground">
       <Link to="/" className="mb-6 flex items-center gap-2 px-2 pt-1">
-        <span className="grid size-9 place-items-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-          <HeartPulse className="size-5" />
+        <span className="grid size-9 place-items-center rounded-lg bg-white">
+          <img src="/assets/aadhya-mark.png" alt="" width={28} height={28} />
         </span>
         <span>
           <span className="block font-display text-lg font-semibold leading-none">Adhya</span>

@@ -1,0 +1,447 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { CheckIcon } from "@phosphor-icons/react";
+import { QUESTIONS } from "@/lib/chdr/questions";
+import {
+  DENTAL_SLOTS,
+  FEEDING_SLOTS,
+  HOME_VISITS,
+  SUPPLEMENT_SLOTS,
+  SUPPLEMENT_TYPES,
+  VACCINE_SCHEDULE,
+} from "@/lib/chdr/schedule";
+import { CURRENT_PHM, type Answer, type AssessmentRec, type ChildRec } from "@/lib/chdr/store";
+import { Drawer } from "./components";
+import { useChdr } from "./demo";
+
+export const entryTitles = {
+  vaccines: "Record vaccination",
+  visits: "Record home visit",
+  feeding: "Record feeding",
+  supplements: "Record supplement",
+  screening: "Record screening",
+  dental: "Record dental check",
+  risks: "Record risk",
+  special: "Record special care",
+} as const;
+
+export type EntrySection = keyof typeof entryTitles;
+export const demoDate = "2026-11-04";
+
+const yesNo = [
+  ["YES", "Yes"],
+  ["NO", "No"],
+] as const;
+const labels = {
+  VITAMIN_A: "Vitamin A",
+  MICRONUTRIENT: "Micronutrients",
+  DEWORMING: "Deworming",
+} as const;
+const screeningKinds = [
+  ["vision", "Vision"],
+  ["hearing", "Hearing"],
+  ["development", "Development"],
+] as const;
+
+function Select({
+  name,
+  label,
+  options,
+}: {
+  name: string;
+  label: string;
+  options: readonly (readonly [string | number, string])[];
+}) {
+  return (
+    <label>
+      {label}
+      <select aria-label={label} name={name} required>
+        {options.map(([key, text]) => (
+          <option key={key} value={key}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function Text({
+  name,
+  label,
+  required = false,
+}: {
+  name: string;
+  label: string;
+  required?: boolean;
+}) {
+  return (
+    <label>
+      {label}
+      <input name={name} required={required} />
+    </label>
+  );
+}
+
+export function ChildEntry({
+  child,
+  section,
+  onClose,
+}: {
+  child: ChildRec;
+  section: EntrySection;
+  onClose: () => void;
+}) {
+  const { db, create: insert } = useChdr();
+  const [error, setError] = useState("");
+  const [screening, setScreening] = useState<AssessmentRec["kind"]>("vision");
+  const [slot, setSlot] = useState(1);
+  const childId = child.id;
+  const doses = VACCINE_SCHEDULE.filter(
+    (item) =>
+      (!item.femaleOnly || child.sex === "F") &&
+      !db.vaccines.some((record) => record.childId === childId && record.code === item.code),
+  );
+  const visits = HOME_VISITS.filter(
+    (item) => !db.visits.some((record) => record.childId === childId && record.n === item.n),
+  );
+  const screeningSlots = [
+    ...new Set(QUESTIONS.filter((item) => item.kind === screening).map((item) => item.slot)),
+  ];
+  const questions = QUESTIONS.filter((item) => item.kind === screening && item.slot === slot);
+  const dateLabel = section === "risks" ? "Date identified" : "Record date";
+  const noOptions =
+    (section === "vaccines" && doses.length === 0) || (section === "visits" && visits.length === 0);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const value = (name: string) => String(form.get(name) ?? "").trim();
+    const recordDate = value("date");
+    const base = { childId, date: recordDate };
+    const notes = value("notes");
+    const followUp = value("followUp");
+    try {
+      switch (section) {
+        case "vaccines": {
+          const code = value("code");
+          const batch = value("batch");
+          if (!batch || !doses.some((item) => item.code === code)) {
+            setError("Choose a dose and enter its demo batch number.");
+            return;
+          }
+          await insert("vaccines", {
+            ...base,
+            code,
+            batch,
+            officer: CURRENT_PHM.name,
+            ...(notes && { remarks: notes }),
+          });
+          break;
+        }
+        case "visits": {
+          const n = Number(value("visit"));
+          if (!visits.some((item) => item.n === n)) {
+            setError("Choose an outstanding home visit.");
+            return;
+          }
+          await insert("visits", {
+            ...base,
+            n,
+            skin: value("skin"),
+            eyes: value("eyes"),
+            cord: value("cord"),
+            stool: value("stool"),
+            ebf: value("ebf") === "YES" ? "YES" : "NO",
+            attachment: value("attachment") === "GOOD" ? "GOOD" : "POOR",
+            ...(value("temperature") && { tempC: Number(value("temperature")) }),
+            ...(notes && { recommendations: notes }),
+          });
+          break;
+        }
+        case "feeding":
+          await insert("feeding", {
+            ...base,
+            slot: value("slot"),
+            ebf: value("ebf") === "YES" ? "YES" : "NO",
+            cf: value("cf") === "YES" ? "YES" : "NO",
+            familyFood: value("familyFood") === "YES" ? "YES" : "NO",
+            ...(notes && { remarks: notes }),
+          });
+          break;
+        case "supplements": {
+          const type = SUPPLEMENT_TYPES.find((item) => item === value("supplement"));
+          if (!type) return;
+          await insert("supplements", {
+            ...base,
+            type,
+            slotMonths: Number(value("slot")),
+            worker: CURRENT_PHM.name,
+            ...(value("quantity") && { quantity: Number(value("quantity")) }),
+            ...(followUp && { nextDue: followUp }),
+            ...(notes && { remarks: notes }),
+          });
+          break;
+        }
+        case "screening":
+          await insert("assessments", {
+            ...base,
+            kind: screening,
+            slot,
+            observer: "PHM",
+            status: "DRAFT",
+            answers: Object.fromEntries(
+              questions.map(({ id }) => {
+                const answer = value(id);
+                return [id, (answer === "YES" || answer === "NO" ? answer : "NA") as Answer];
+              }),
+            ),
+            ...(notes && { remarks: notes }),
+            ...(followUp && { followUp }),
+          });
+          break;
+        case "dental":
+          await insert("dental", {
+            ...base,
+            slotMonths: Number(value("slot")),
+            teeth: Number(value("teeth")),
+            condition: value("condition") === "HEALTHY" ? "HEALTHY" : "UNHEALTHY",
+            ...(notes && { observations: notes }),
+            ...(followUp && { followUp }),
+          });
+          break;
+        case "risks":
+          await insert("risks", {
+            childId,
+            code: value("code"),
+            description: value("concern"),
+            identified: recordDate,
+            visitDates: [],
+            status: value("status") === "MONITORING" ? "MONITORING" : "OPEN",
+            ...(notes && { action: notes }),
+            ...(followUp && { followUp }),
+          });
+          break;
+        case "special":
+          await insert("special", {
+            ...base,
+            concern: value("concern"),
+            condition: value("condition") === "IMPROVING" ? "IMPROVING" : "OPEN",
+            officer: CURRENT_PHM.name,
+            ...(value("reason") && { reason: value("reason") }),
+            ...(notes && { action: notes }),
+          });
+          break;
+      }
+      onClose();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Couldn’t save this entry. Try again.");
+    }
+  }
+
+  return (
+    <Drawer title={entryTitles[section]} description={child.name} onClose={onClose}>
+      {noOptions ? (
+        <p className="muted">All entries in this demo schedule have been recorded.</p>
+      ) : (
+        <form className="app-form" onSubmit={save}>
+          <label>
+            {dateLabel}
+            <input
+              name="date"
+              type="date"
+              min={child.dob}
+              max={demoDate}
+              defaultValue={demoDate}
+              required
+            />
+          </label>
+          {section === "vaccines" && (
+            <>
+              <Select
+                name="code"
+                label="Vaccine and dose"
+                options={doses.map((item) => [item.code, `${item.vaccine} · ${item.dose}`])}
+              />
+              <Text name="batch" label="Demo batch number" required />
+            </>
+          )}
+          {section === "visits" && (
+            <>
+              <Select
+                name="visit"
+                label="Home visit"
+                options={visits.map((item) => [
+                  item.n,
+                  `Visit ${item.n} · Days ${item.from}–${item.to}`,
+                ])}
+              />
+              <div className="form-grid">
+                <Text name="skin" label="Skin observations" />
+                <Text name="eyes" label="Eye observations" />
+                <Text name="cord" label="Cord observations" />
+                <Text name="stool" label="Stool observations" />
+                <label>
+                  Temperature (°C)
+                  <input name="temperature" type="number" step="0.1" />
+                </label>
+                <Select
+                  name="attachment"
+                  label="Attachment"
+                  options={[
+                    ["GOOD", "Good"],
+                    ["POOR", "Needs review"],
+                  ]}
+                />
+              </div>
+              <Select name="ebf" label="Exclusive breastfeeding" options={yesNo} />
+            </>
+          )}
+          {section === "feeding" && (
+            <>
+              <Select
+                name="slot"
+                label="Age slot"
+                options={FEEDING_SLOTS.map((item) => [item.id, `${item.ageMonths} months`])}
+              />
+              <Select name="ebf" label="Exclusive breastfeeding" options={yesNo} />
+              <Select name="cf" label="Complementary feeding" options={yesNo} />
+              <Select name="familyFood" label="Family foods" options={yesNo} />
+            </>
+          )}
+          {section === "supplements" && (
+            <>
+              <Select
+                name="supplement"
+                label="Supplement"
+                options={SUPPLEMENT_TYPES.map((item) => [item, labels[item]])}
+              />
+              <Select
+                name="slot"
+                label="Age slot"
+                options={SUPPLEMENT_SLOTS.map((item) => [item, `${item} months`])}
+              />
+              <label>
+                Recorded quantity
+                <input name="quantity" type="number" min="0" step="0.1" />
+              </label>
+            </>
+          )}
+          {section === "screening" && (
+            <>
+              <label>
+                Screening type
+                <select
+                  value={screening}
+                  onChange={(event) => {
+                    const next = event.target.value as AssessmentRec["kind"];
+                    setScreening(next);
+                    setSlot(QUESTIONS.find((item) => item.kind === next)?.slot ?? 0);
+                  }}
+                >
+                  {screeningKinds.map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Age slot
+                <select value={slot} onChange={(event) => setSlot(Number(event.target.value))}>
+                  {screeningSlots.map((item) => (
+                    <option value={item} key={item}>
+                      {item} months
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {questions.map((item) => (
+                <Select
+                  key={item.id}
+                  name={item.id}
+                  label={item.text}
+                  options={[["NA", "Not assessed"], ...yesNo]}
+                />
+              ))}
+            </>
+          )}
+          {section === "dental" && (
+            <>
+              <Select
+                name="slot"
+                label="Age slot"
+                options={DENTAL_SLOTS.map((item) => [item, `${item} months`])}
+              />
+              <label>
+                Teeth count
+                <input name="teeth" type="number" min="0" max="32" defaultValue="0" required />
+              </label>
+              <Select
+                name="condition"
+                label="Condition"
+                options={[
+                  ["HEALTHY", "Healthy"],
+                  ["UNHEALTHY", "Needs review"],
+                ]}
+              />
+            </>
+          )}
+          {section === "risks" && (
+            <>
+              <Text name="code" label="Demo risk code" required />
+              <Text name="concern" label="Risk description" required />
+              <Select
+                name="status"
+                label="Status"
+                options={[
+                  ["OPEN", "Open"],
+                  ["MONITORING", "Monitoring"],
+                ]}
+              />
+            </>
+          )}
+          {section === "special" && (
+            <>
+              <Text name="concern" label="Concern" required />
+              <Text name="reason" label="Reason" />
+              <Select
+                name="condition"
+                label="Condition"
+                options={[
+                  ["OPEN", "Open"],
+                  ["IMPROVING", "Improving"],
+                ]}
+              />
+            </>
+          )}
+          {["supplements", "screening", "dental", "risks"].includes(section) && (
+            <label>
+              {section === "supplements" ? "Next due" : "Follow-up date"}
+              <input name="followUp" type="date" min={child.dob} />
+            </label>
+          )}
+          <label>
+            {section === "risks" || section === "special" ? "Action taken" : "Notes"}
+            <textarea name="notes" rows={2} />
+          </label>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="form-actions">
+            <button type="button" className="button secondary" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="button primary">
+              <CheckIcon />
+              Save entry
+            </button>
+          </div>
+        </form>
+      )}
+    </Drawer>
+  );
+}

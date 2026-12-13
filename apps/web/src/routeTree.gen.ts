@@ -10,13 +10,32 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AdminRouteImport } from './routes/admin'
 import { Route as ClinicalRouteImport } from './routes/clinical'
+import { Route as MidwifeRouteImport } from './routes/midwife'
+import { Route as PortalRouteImport } from './routes/portal'
+import { Route as AdminIndexRouteImport } from './routes/admin.index'
+import { Route as AdminAuditLogsRouteImport } from './routes/admin.audit-logs'
+import { Route as AdminUsersRouteImport } from './routes/admin.users'
 import { Route as ClinicalIndexRouteImport } from './routes/clinical.index'
 import { Route as ClinicalAlertsRouteImport } from './routes/clinical.alerts'
 import { Route as ClinicalClinicsRouteImport } from './routes/clinical.clinics'
 import { Route as ClinicalReportsRouteImport } from './routes/clinical.reports'
+import { Route as MidwifeIndexRouteImport } from './routes/midwife.index'
+import { Route as MidwifeNotificationsRouteImport } from './routes/midwife.notifications'
+import { Route as MidwifeReportsRouteImport } from './routes/midwife.reports'
+import { Route as PortalIndexRouteImport } from './routes/portal.index'
+import { Route as PortalAppointmentsRouteImport } from './routes/portal.appointments'
+import { Route as PortalMedicationsRouteImport } from './routes/portal.medications'
+import { Route as PortalPregnancyRouteImport } from './routes/portal.pregnancy'
+import { Route as ClinicalPatientsIndexRouteImport } from './routes/clinical.patients.index'
+import { Route as ClinicalPatientsIdRouteImport } from './routes/clinical.patients.$id'
 import { Route as ClinicalPregnanciesIndexRouteImport } from './routes/clinical.pregnancies.index'
 import { Route as ClinicalPregnanciesIdRouteImport } from './routes/clinical.pregnancies.$id'
+import { Route as MidwifeChildrenIndexRouteImport } from './routes/midwife.children.index'
+import { Route as MidwifeChildrenIdRouteImport } from './routes/midwife.children.$id'
+import { Route as MidwifeChildrenRegisterRouteImport } from './routes/midwife.children.register'
+import { Route as PortalChildrenIdRouteImport } from './routes/portal.children.$id'
 import { Route as ClinicalPregnanciesIdIndexRouteImport } from './routes/clinical.pregnancies.$id.index'
 import { Route as ClinicalPregnanciesIdDeliveryRouteImport } from './routes/clinical.pregnancies.$id.delivery'
 import { Route as ClinicalPregnanciesIdPostpartumRouteImport } from './routes/clinical.pregnancies.$id.postpartum'
@@ -27,10 +46,40 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ClinicalRoute = ClinicalRouteImport.update({
   id: '/clinical',
   path: '/clinical',
   getParentRoute: () => rootRouteImport,
+} as any)
+const MidwifeRoute = MidwifeRouteImport.update({
+  id: '/midwife',
+  path: '/midwife',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PortalRoute = PortalRouteImport.update({
+  id: '/portal',
+  path: '/portal',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminIndexRoute = AdminIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminAuditLogsRoute = AdminAuditLogsRouteImport.update({
+  id: '/audit-logs',
+  path: '/audit-logs',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminUsersRoute = AdminUsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => AdminRoute,
 } as any)
 const ClinicalIndexRoute = ClinicalIndexRouteImport.update({
   id: '/',
@@ -52,6 +101,51 @@ const ClinicalReportsRoute = ClinicalReportsRouteImport.update({
   path: '/reports',
   getParentRoute: () => ClinicalRoute,
 } as any)
+const MidwifeIndexRoute = MidwifeIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => MidwifeRoute,
+} as any)
+const MidwifeNotificationsRoute = MidwifeNotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
+  getParentRoute: () => MidwifeRoute,
+} as any)
+const MidwifeReportsRoute = MidwifeReportsRouteImport.update({
+  id: '/reports',
+  path: '/reports',
+  getParentRoute: () => MidwifeRoute,
+} as any)
+const PortalIndexRoute = PortalIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalAppointmentsRoute = PortalAppointmentsRouteImport.update({
+  id: '/appointments',
+  path: '/appointments',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalMedicationsRoute = PortalMedicationsRouteImport.update({
+  id: '/medications',
+  path: '/medications',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalPregnancyRoute = PortalPregnancyRouteImport.update({
+  id: '/pregnancy',
+  path: '/pregnancy',
+  getParentRoute: () => PortalRoute,
+} as any)
+const ClinicalPatientsIndexRoute = ClinicalPatientsIndexRouteImport.update({
+  id: '/patients/',
+  path: '/patients/',
+  getParentRoute: () => ClinicalRoute,
+} as any)
+const ClinicalPatientsIdRoute = ClinicalPatientsIdRouteImport.update({
+  id: '/patients/$id',
+  path: '/patients/$id',
+  getParentRoute: () => ClinicalRoute,
+} as any)
 const ClinicalPregnanciesIndexRoute =
   ClinicalPregnanciesIndexRouteImport.update({
     id: '/pregnancies/',
@@ -62,6 +156,26 @@ const ClinicalPregnanciesIdRoute = ClinicalPregnanciesIdRouteImport.update({
   id: '/pregnancies/$id',
   path: '/pregnancies/$id',
   getParentRoute: () => ClinicalRoute,
+} as any)
+const MidwifeChildrenIndexRoute = MidwifeChildrenIndexRouteImport.update({
+  id: '/children/',
+  path: '/children/',
+  getParentRoute: () => MidwifeRoute,
+} as any)
+const MidwifeChildrenIdRoute = MidwifeChildrenIdRouteImport.update({
+  id: '/children/$id',
+  path: '/children/$id',
+  getParentRoute: () => MidwifeRoute,
+} as any)
+const MidwifeChildrenRegisterRoute = MidwifeChildrenRegisterRouteImport.update({
+  id: '/children/register',
+  path: '/children/register',
+  getParentRoute: () => MidwifeRoute,
+} as any)
+const PortalChildrenIdRoute = PortalChildrenIdRouteImport.update({
+  id: '/children/$id',
+  path: '/children/$id',
+  getParentRoute: () => PortalRoute,
 } as any)
 const ClinicalPregnanciesIdIndexRoute =
   ClinicalPregnanciesIdIndexRouteImport.update({
@@ -90,13 +204,32 @@ const ClinicalPregnanciesIdUltrasoundRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRouteWithChildren
   '/clinical': typeof ClinicalRouteWithChildren
+  '/midwife': typeof MidwifeRouteWithChildren
+  '/portal': typeof PortalRouteWithChildren
+  '/admin/audit-logs': typeof AdminAuditLogsRoute
+  '/admin/users': typeof AdminUsersRoute
   '/clinical/alerts': typeof ClinicalAlertsRoute
   '/clinical/clinics': typeof ClinicalClinicsRoute
   '/clinical/reports': typeof ClinicalReportsRoute
+  '/midwife/notifications': typeof MidwifeNotificationsRoute
+  '/midwife/reports': typeof MidwifeReportsRoute
+  '/portal/appointments': typeof PortalAppointmentsRoute
+  '/portal/medications': typeof PortalMedicationsRoute
+  '/portal/pregnancy': typeof PortalPregnancyRoute
+  '/admin/': typeof AdminIndexRoute
   '/clinical/': typeof ClinicalIndexRoute
+  '/midwife/': typeof MidwifeIndexRoute
+  '/portal/': typeof PortalIndexRoute
+  '/clinical/patients/$id': typeof ClinicalPatientsIdRoute
   '/clinical/pregnancies/$id': typeof ClinicalPregnanciesIdRouteWithChildren
+  '/midwife/children/$id': typeof MidwifeChildrenIdRoute
+  '/midwife/children/register': typeof MidwifeChildrenRegisterRoute
+  '/portal/children/$id': typeof PortalChildrenIdRoute
+  '/clinical/patients/': typeof ClinicalPatientsIndexRoute
   '/clinical/pregnancies/': typeof ClinicalPregnanciesIndexRoute
+  '/midwife/children/': typeof MidwifeChildrenIndexRoute
   '/clinical/pregnancies/$id/delivery': typeof ClinicalPregnanciesIdDeliveryRoute
   '/clinical/pregnancies/$id/postpartum': typeof ClinicalPregnanciesIdPostpartumRoute
   '/clinical/pregnancies/$id/ultrasound': typeof ClinicalPregnanciesIdUltrasoundRoute
@@ -104,11 +237,27 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/admin/audit-logs': typeof AdminAuditLogsRoute
+  '/admin/users': typeof AdminUsersRoute
   '/clinical/alerts': typeof ClinicalAlertsRoute
   '/clinical/clinics': typeof ClinicalClinicsRoute
   '/clinical/reports': typeof ClinicalReportsRoute
+  '/midwife/notifications': typeof MidwifeNotificationsRoute
+  '/midwife/reports': typeof MidwifeReportsRoute
+  '/portal/appointments': typeof PortalAppointmentsRoute
+  '/portal/medications': typeof PortalMedicationsRoute
+  '/portal/pregnancy': typeof PortalPregnancyRoute
+  '/admin': typeof AdminIndexRoute
   '/clinical': typeof ClinicalIndexRoute
+  '/midwife': typeof MidwifeIndexRoute
+  '/portal': typeof PortalIndexRoute
+  '/clinical/patients/$id': typeof ClinicalPatientsIdRoute
+  '/midwife/children/$id': typeof MidwifeChildrenIdRoute
+  '/midwife/children/register': typeof MidwifeChildrenRegisterRoute
+  '/portal/children/$id': typeof PortalChildrenIdRoute
+  '/clinical/patients': typeof ClinicalPatientsIndexRoute
   '/clinical/pregnancies': typeof ClinicalPregnanciesIndexRoute
+  '/midwife/children': typeof MidwifeChildrenIndexRoute
   '/clinical/pregnancies/$id/delivery': typeof ClinicalPregnanciesIdDeliveryRoute
   '/clinical/pregnancies/$id/postpartum': typeof ClinicalPregnanciesIdPostpartumRoute
   '/clinical/pregnancies/$id/ultrasound': typeof ClinicalPregnanciesIdUltrasoundRoute
@@ -117,13 +266,32 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/admin': typeof AdminRouteWithChildren
   '/clinical': typeof ClinicalRouteWithChildren
+  '/midwife': typeof MidwifeRouteWithChildren
+  '/portal': typeof PortalRouteWithChildren
+  '/admin/audit-logs': typeof AdminAuditLogsRoute
+  '/admin/users': typeof AdminUsersRoute
   '/clinical/alerts': typeof ClinicalAlertsRoute
   '/clinical/clinics': typeof ClinicalClinicsRoute
   '/clinical/reports': typeof ClinicalReportsRoute
+  '/midwife/notifications': typeof MidwifeNotificationsRoute
+  '/midwife/reports': typeof MidwifeReportsRoute
+  '/portal/appointments': typeof PortalAppointmentsRoute
+  '/portal/medications': typeof PortalMedicationsRoute
+  '/portal/pregnancy': typeof PortalPregnancyRoute
+  '/admin/': typeof AdminIndexRoute
   '/clinical/': typeof ClinicalIndexRoute
+  '/midwife/': typeof MidwifeIndexRoute
+  '/portal/': typeof PortalIndexRoute
+  '/clinical/patients/$id': typeof ClinicalPatientsIdRoute
   '/clinical/pregnancies/$id': typeof ClinicalPregnanciesIdRouteWithChildren
+  '/midwife/children/$id': typeof MidwifeChildrenIdRoute
+  '/midwife/children/register': typeof MidwifeChildrenRegisterRoute
+  '/portal/children/$id': typeof PortalChildrenIdRoute
+  '/clinical/patients/': typeof ClinicalPatientsIndexRoute
   '/clinical/pregnancies/': typeof ClinicalPregnanciesIndexRoute
+  '/midwife/children/': typeof MidwifeChildrenIndexRoute
   '/clinical/pregnancies/$id/delivery': typeof ClinicalPregnanciesIdDeliveryRoute
   '/clinical/pregnancies/$id/postpartum': typeof ClinicalPregnanciesIdPostpartumRoute
   '/clinical/pregnancies/$id/ultrasound': typeof ClinicalPregnanciesIdUltrasoundRoute
@@ -133,13 +301,32 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/admin'
     | '/clinical'
+    | '/midwife'
+    | '/portal'
+    | '/admin/audit-logs'
+    | '/admin/users'
     | '/clinical/alerts'
     | '/clinical/clinics'
     | '/clinical/reports'
+    | '/midwife/notifications'
+    | '/midwife/reports'
+    | '/portal/appointments'
+    | '/portal/medications'
+    | '/portal/pregnancy'
+    | '/admin/'
     | '/clinical/'
+    | '/midwife/'
+    | '/portal/'
+    | '/clinical/patients/$id'
     | '/clinical/pregnancies/$id'
+    | '/midwife/children/$id'
+    | '/midwife/children/register'
+    | '/portal/children/$id'
+    | '/clinical/patients/'
     | '/clinical/pregnancies/'
+    | '/midwife/children/'
     | '/clinical/pregnancies/$id/delivery'
     | '/clinical/pregnancies/$id/postpartum'
     | '/clinical/pregnancies/$id/ultrasound'
@@ -147,11 +334,27 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/admin/audit-logs'
+    | '/admin/users'
     | '/clinical/alerts'
     | '/clinical/clinics'
     | '/clinical/reports'
+    | '/midwife/notifications'
+    | '/midwife/reports'
+    | '/portal/appointments'
+    | '/portal/medications'
+    | '/portal/pregnancy'
+    | '/admin'
     | '/clinical'
+    | '/midwife'
+    | '/portal'
+    | '/clinical/patients/$id'
+    | '/midwife/children/$id'
+    | '/midwife/children/register'
+    | '/portal/children/$id'
+    | '/clinical/patients'
     | '/clinical/pregnancies'
+    | '/midwife/children'
     | '/clinical/pregnancies/$id/delivery'
     | '/clinical/pregnancies/$id/postpartum'
     | '/clinical/pregnancies/$id/ultrasound'
@@ -159,13 +362,32 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/admin'
     | '/clinical'
+    | '/midwife'
+    | '/portal'
+    | '/admin/audit-logs'
+    | '/admin/users'
     | '/clinical/alerts'
     | '/clinical/clinics'
     | '/clinical/reports'
+    | '/midwife/notifications'
+    | '/midwife/reports'
+    | '/portal/appointments'
+    | '/portal/medications'
+    | '/portal/pregnancy'
+    | '/admin/'
     | '/clinical/'
+    | '/midwife/'
+    | '/portal/'
+    | '/clinical/patients/$id'
     | '/clinical/pregnancies/$id'
+    | '/midwife/children/$id'
+    | '/midwife/children/register'
+    | '/portal/children/$id'
+    | '/clinical/patients/'
     | '/clinical/pregnancies/'
+    | '/midwife/children/'
     | '/clinical/pregnancies/$id/delivery'
     | '/clinical/pregnancies/$id/postpartum'
     | '/clinical/pregnancies/$id/ultrasound'
@@ -174,7 +396,10 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AdminRoute: typeof AdminRouteWithChildren
   ClinicalRoute: typeof ClinicalRouteWithChildren
+  MidwifeRoute: typeof MidwifeRouteWithChildren
+  PortalRoute: typeof PortalRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
@@ -186,12 +411,54 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/clinical': {
       id: '/clinical'
       path: '/clinical'
       fullPath: '/clinical'
       preLoaderRoute: typeof ClinicalRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/midwife': {
+      id: '/midwife'
+      path: '/midwife'
+      fullPath: '/midwife'
+      preLoaderRoute: typeof MidwifeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/portal': {
+      id: '/portal'
+      path: '/portal'
+      fullPath: '/portal'
+      preLoaderRoute: typeof PortalRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/': {
+      id: '/admin/'
+      path: '/'
+      fullPath: '/admin/'
+      preLoaderRoute: typeof AdminIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/audit-logs': {
+      id: '/admin/audit-logs'
+      path: '/audit-logs'
+      fullPath: '/admin/audit-logs'
+      preLoaderRoute: typeof AdminAuditLogsRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/users': {
+      id: '/admin/users'
+      path: '/users'
+      fullPath: '/admin/users'
+      preLoaderRoute: typeof AdminUsersRouteImport
+      parentRoute: typeof AdminRoute
     }
     '/clinical/': {
       id: '/clinical/'
@@ -221,6 +488,69 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ClinicalReportsRouteImport
       parentRoute: typeof ClinicalRoute
     }
+    '/midwife/': {
+      id: '/midwife/'
+      path: '/'
+      fullPath: '/midwife/'
+      preLoaderRoute: typeof MidwifeIndexRouteImport
+      parentRoute: typeof MidwifeRoute
+    }
+    '/midwife/notifications': {
+      id: '/midwife/notifications'
+      path: '/notifications'
+      fullPath: '/midwife/notifications'
+      preLoaderRoute: typeof MidwifeNotificationsRouteImport
+      parentRoute: typeof MidwifeRoute
+    }
+    '/midwife/reports': {
+      id: '/midwife/reports'
+      path: '/reports'
+      fullPath: '/midwife/reports'
+      preLoaderRoute: typeof MidwifeReportsRouteImport
+      parentRoute: typeof MidwifeRoute
+    }
+    '/portal/': {
+      id: '/portal/'
+      path: '/'
+      fullPath: '/portal/'
+      preLoaderRoute: typeof PortalIndexRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/portal/appointments': {
+      id: '/portal/appointments'
+      path: '/appointments'
+      fullPath: '/portal/appointments'
+      preLoaderRoute: typeof PortalAppointmentsRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/portal/medications': {
+      id: '/portal/medications'
+      path: '/medications'
+      fullPath: '/portal/medications'
+      preLoaderRoute: typeof PortalMedicationsRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/portal/pregnancy': {
+      id: '/portal/pregnancy'
+      path: '/pregnancy'
+      fullPath: '/portal/pregnancy'
+      preLoaderRoute: typeof PortalPregnancyRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/clinical/patients/': {
+      id: '/clinical/patients/'
+      path: '/patients'
+      fullPath: '/clinical/patients/'
+      preLoaderRoute: typeof ClinicalPatientsIndexRouteImport
+      parentRoute: typeof ClinicalRoute
+    }
+    '/clinical/patients/$id': {
+      id: '/clinical/patients/$id'
+      path: '/patients/$id'
+      fullPath: '/clinical/patients/$id'
+      preLoaderRoute: typeof ClinicalPatientsIdRouteImport
+      parentRoute: typeof ClinicalRoute
+    }
     '/clinical/pregnancies/': {
       id: '/clinical/pregnancies/'
       path: '/pregnancies'
@@ -234,6 +564,34 @@ declare module '@tanstack/react-router' {
       fullPath: '/clinical/pregnancies/$id'
       preLoaderRoute: typeof ClinicalPregnanciesIdRouteImport
       parentRoute: typeof ClinicalRoute
+    }
+    '/midwife/children/': {
+      id: '/midwife/children/'
+      path: '/children'
+      fullPath: '/midwife/children/'
+      preLoaderRoute: typeof MidwifeChildrenIndexRouteImport
+      parentRoute: typeof MidwifeRoute
+    }
+    '/midwife/children/$id': {
+      id: '/midwife/children/$id'
+      path: '/children/$id'
+      fullPath: '/midwife/children/$id'
+      preLoaderRoute: typeof MidwifeChildrenIdRouteImport
+      parentRoute: typeof MidwifeRoute
+    }
+    '/midwife/children/register': {
+      id: '/midwife/children/register'
+      path: '/children/register'
+      fullPath: '/midwife/children/register'
+      preLoaderRoute: typeof MidwifeChildrenRegisterRouteImport
+      parentRoute: typeof MidwifeRoute
+    }
+    '/portal/children/$id': {
+      id: '/portal/children/$id'
+      path: '/children/$id'
+      fullPath: '/portal/children/$id'
+      preLoaderRoute: typeof PortalChildrenIdRouteImport
+      parentRoute: typeof PortalRoute
     }
     '/clinical/pregnancies/$id/': {
       id: '/clinical/pregnancies/$id/'
@@ -266,6 +624,20 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AdminRouteChildren {
+  AdminAuditLogsRoute: typeof AdminAuditLogsRoute
+  AdminUsersRoute: typeof AdminUsersRoute
+  AdminIndexRoute: typeof AdminIndexRoute
+}
+
+const AdminRouteChildren: AdminRouteChildren = {
+  AdminAuditLogsRoute: AdminAuditLogsRoute,
+  AdminUsersRoute: AdminUsersRoute,
+  AdminIndexRoute: AdminIndexRoute,
+}
+
+const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
+
 interface ClinicalPregnanciesIdRouteChildren {
   ClinicalPregnanciesIdDeliveryRoute: typeof ClinicalPregnanciesIdDeliveryRoute
   ClinicalPregnanciesIdPostpartumRoute: typeof ClinicalPregnanciesIdPostpartumRoute
@@ -290,7 +662,9 @@ interface ClinicalRouteChildren {
   ClinicalClinicsRoute: typeof ClinicalClinicsRoute
   ClinicalReportsRoute: typeof ClinicalReportsRoute
   ClinicalIndexRoute: typeof ClinicalIndexRoute
+  ClinicalPatientsIdRoute: typeof ClinicalPatientsIdRoute
   ClinicalPregnanciesIdRoute: typeof ClinicalPregnanciesIdRouteWithChildren
+  ClinicalPatientsIndexRoute: typeof ClinicalPatientsIndexRoute
   ClinicalPregnanciesIndexRoute: typeof ClinicalPregnanciesIndexRoute
 }
 
@@ -299,7 +673,9 @@ const ClinicalRouteChildren: ClinicalRouteChildren = {
   ClinicalClinicsRoute: ClinicalClinicsRoute,
   ClinicalReportsRoute: ClinicalReportsRoute,
   ClinicalIndexRoute: ClinicalIndexRoute,
+  ClinicalPatientsIdRoute: ClinicalPatientsIdRoute,
   ClinicalPregnanciesIdRoute: ClinicalPregnanciesIdRouteWithChildren,
+  ClinicalPatientsIndexRoute: ClinicalPatientsIndexRoute,
   ClinicalPregnanciesIndexRoute: ClinicalPregnanciesIndexRoute,
 }
 
@@ -307,9 +683,52 @@ const ClinicalRouteWithChildren = ClinicalRoute._addFileChildren(
   ClinicalRouteChildren,
 )
 
+interface MidwifeRouteChildren {
+  MidwifeNotificationsRoute: typeof MidwifeNotificationsRoute
+  MidwifeReportsRoute: typeof MidwifeReportsRoute
+  MidwifeIndexRoute: typeof MidwifeIndexRoute
+  MidwifeChildrenIdRoute: typeof MidwifeChildrenIdRoute
+  MidwifeChildrenRegisterRoute: typeof MidwifeChildrenRegisterRoute
+  MidwifeChildrenIndexRoute: typeof MidwifeChildrenIndexRoute
+}
+
+const MidwifeRouteChildren: MidwifeRouteChildren = {
+  MidwifeNotificationsRoute: MidwifeNotificationsRoute,
+  MidwifeReportsRoute: MidwifeReportsRoute,
+  MidwifeIndexRoute: MidwifeIndexRoute,
+  MidwifeChildrenIdRoute: MidwifeChildrenIdRoute,
+  MidwifeChildrenRegisterRoute: MidwifeChildrenRegisterRoute,
+  MidwifeChildrenIndexRoute: MidwifeChildrenIndexRoute,
+}
+
+const MidwifeRouteWithChildren =
+  MidwifeRoute._addFileChildren(MidwifeRouteChildren)
+
+interface PortalRouteChildren {
+  PortalAppointmentsRoute: typeof PortalAppointmentsRoute
+  PortalMedicationsRoute: typeof PortalMedicationsRoute
+  PortalPregnancyRoute: typeof PortalPregnancyRoute
+  PortalIndexRoute: typeof PortalIndexRoute
+  PortalChildrenIdRoute: typeof PortalChildrenIdRoute
+}
+
+const PortalRouteChildren: PortalRouteChildren = {
+  PortalAppointmentsRoute: PortalAppointmentsRoute,
+  PortalMedicationsRoute: PortalMedicationsRoute,
+  PortalPregnancyRoute: PortalPregnancyRoute,
+  PortalIndexRoute: PortalIndexRoute,
+  PortalChildrenIdRoute: PortalChildrenIdRoute,
+}
+
+const PortalRouteWithChildren =
+  PortalRoute._addFileChildren(PortalRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AdminRoute: AdminRouteWithChildren,
   ClinicalRoute: ClinicalRouteWithChildren,
+  MidwifeRoute: MidwifeRouteWithChildren,
+  PortalRoute: PortalRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

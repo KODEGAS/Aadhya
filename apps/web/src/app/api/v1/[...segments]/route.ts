@@ -70,15 +70,28 @@ async function gateway(request: NextRequest, { params }: Context) {
   }
   const isIam =
     domain === "auth" || (domain === "admin" && ["users", "iam-audit"].includes(action ?? ""));
+  const isCareOps =
+    (domain === "alerts" || domain === "notifications") && !!process.env["ADHYA_CARE_OPS_URL"];
+  const clinicalChildOverview = domain === "children" && segments[2] === "overview";
+  const isClinical =
+    domain === "patients" ||
+    domain === "pregnancies" ||
+    domain === "fhir" ||
+    (clinicalChildOverview && !!process.env["ADHYA_CLINICAL_URL"]);
+  const serviceBase = preview
+    ? isIam
+      ? preview.iam
+      : preview.api
+    : isIam
+      ? new URL(process.env["ADHYA_IAM_URL"] ?? "http://127.0.0.1:8081")
+      : isCareOps
+        ? new URL(process.env["ADHYA_CARE_OPS_URL"]!)
+        : isClinical
+          ? new URL(process.env["ADHYA_CLINICAL_URL"]!)
+          : new URL(process.env["ADHYA_API_URL"] ?? "http://127.0.0.1:8080");
   const upstream = new URL(
     `/api/v1/${segments.map(encodeURIComponent).join("/")}${request.nextUrl.search}`,
-    preview
-      ? isIam
-        ? preview.iam
-        : preview.api
-      : isIam
-        ? (process.env["ADHYA_IAM_URL"] ?? "http://127.0.0.1:8081")
-        : (process.env["ADHYA_API_URL"] ?? "http://127.0.0.1:8080"),
+    serviceBase,
   );
   const requestId = randomUUID();
   const headers = new Headers({ "X-Adhya-Gateway": key, "X-Request-Id": requestId });

@@ -16,6 +16,10 @@ npm run dev
 
 Use the workspace launcher to configure and start the authenticated services before opening `http://127.0.0.1:3000/login`.
 
+The same-origin gateway can route extracted clinical and care-operations endpoints
+with `ADHYA_CLINICAL_URL` and `ADHYA_CARE_OPS_URL`. Leave those variables unset to
+use the compatibility API while a service cutover is incomplete.
+
 ## Pages
 
 | Route | Page |

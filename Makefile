@@ -23,7 +23,7 @@ help:
 	@echo "  make siddhi-down      - Stop Siddhi CEP Stream Processor"
 	@echo "  make wso2-up          - Start WSO2 API Manager & Identity Server (9443, 9444) [F14 Preview]"
 	@echo "  make wso2-down        - Stop WSO2 AM and IS"
-	@echo "  make fhir-up          - Start WSO2 FHIR (8290) and HAPI FHIR (8080, adhya_fhir DB) [F12 Preview]"
+	@echo "  make fhir-up          - Start WSO2 FHIR Server (9090, dedicated adhya_fhir DB) [F12 Preview]"
 	@echo "  make fhir-down        - Stop FHIR services"
 	@echo "  make openchoreo-up    - Start OpenChoreo / Choreo Connect Router (9095) [F17 Preview]"
 	@echo "  make openchoreo-down  - Stop OpenChoreo Router"
@@ -92,12 +92,12 @@ wso2-up:
 wso2-down:
 	docker compose stop wso2-apim wso2-is
 
-# FHIR (WSO2 MI + HAPI FHIR) (F12 Interoperability Preview)
+# FHIR (WSO2 FHIR Server and dedicated PostgreSQL) (F12 Preview)
 fhir-up:
-	docker compose --profile fhir up -d postgres wso2-fhir hapi-fhir
+	docker compose --env-file .env -f infra/fhir/compose.yaml up -d
 
 fhir-down:
-	docker compose stop wso2-fhir hapi-fhir
+	docker compose --env-file .env -f infra/fhir/compose.yaml down
 
 # OpenChoreo (F17 Cloud-Native Ingress Preview)
 openchoreo-up:

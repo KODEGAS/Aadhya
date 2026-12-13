@@ -157,8 +157,9 @@ export function WorkspaceProvider({
   const refresh = useCallback(async () => {
     const version = ++sequence.current;
     try {
-      const [workspace, accounts, identityAudit] = await Promise.all([
+      const [workspace, alerts, accounts, identityAudit] = await Promise.all([
         api<Workspace>("/portal/summary"),
+        api<Alert[]>("/alerts"),
         role === "ADMIN" ? api<User[]>("/admin/users") : Promise.resolve([]),
         role === "ADMIN" ? api<AuditEntry[]>("/admin/iam-audit") : Promise.resolve([]),
       ]);
@@ -166,7 +167,7 @@ export function WorkspaceProvider({
       const audit = [...workspace.audit, ...identityAudit].sort(
         (a, b) => Date.parse(b.at) - Date.parse(a.at),
       );
-      setData({ ...workspace, audit, users: accounts });
+      setData({ ...workspace, alerts, audit, users: accounts });
       setFault("");
     } catch (error) {
       if (version !== sequence.current) return;

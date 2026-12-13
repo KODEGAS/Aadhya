@@ -1,0 +1,100 @@
+openapi: 3.1.0
+info:
+  title: Adhya Care Operations API
+  version: 1.0.0
+  description: Operational appointment, collection, reminder, and CHDR workflow APIs.
+servers:
+  - url: /api/v1
+security:
+  - gatewaySession: []
+paths:
+  /appointments:
+    get:
+      operationId: listAppointments
+      responses:
+        '200': { description: Authorized appointment workflow records }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createAppointment
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AppointmentRequest' } } } }
+      responses:
+        '201': { description: Appointment created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /appointments/{id}/{action}:
+    post:
+      operationId: transitionAppointment
+      parameters:
+        - { $ref: '#/components/parameters/Id' }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [cancel, complete, no-show] } }
+      responses:
+        '200': { description: Appointment transitioned }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /medication-collections:
+    post:
+      operationId: createMedicationCollection
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CollectionRequest' } } } }
+      responses:
+        '201': { description: Collection slot booked }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    get:
+      operationId: listMedicationCollections
+      responses: { '200': { description: Authorized collection workflow records } }
+  /medication-collections/{id}/collect:
+    post:
+      operationId: collectMedication
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: MedicationDispense confirmed in FHIR }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /chdr/tasks:
+    post:
+      operationId: createChdrTask
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ChdrTaskRequest' } } } }
+      responses: { '201': { description: CHDR workflow task created } }
+components:
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 80 } }
+  schemas:
+    AppointmentRequest:
+      type: object
+      required: [fhirPatientId, startsAt, endsAt]
+      properties:
+        fhirPatientId: { type: string, minLength: 1 }
+        pregnancyId: { type: string }
+        childFhirId: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        reason: { type: string, maxLength: 300 }
+    CollectionRequest:
+      type: object
+      required: [fhirPatientId, medicationRequestFhirId, slotStart, slotEnd]
+      properties:
+        fhirPatientId: { type: string, minLength: 1 }
+        medicationRequestFhirId: { type: string, minLength: 1 }
+        slotStart: { type: string, format: date-time }
+        slotEnd: { type: string, format: date-time }
+    ChdrTaskRequest:
+      type: object
+      required: [childFhirId]
+      properties:
+        childFhirId: { type: string, minLength: 1 }
+        sourceFhirResourceId: { type: string }
+        assignedToUserId: { type: string }
+        dueAt: { type: string, format: date-time }
+  responses:
+    BadRequest: { description: Invalid request }
+    Unauthorized: { description: Authentication required }
+    Forbidden: { description: Resource scope denied }
+    NotFound: { description: Resource not found }
+    Unprocessable: { description: FHIR or domain validation failed }
+  securitySchemes:
+    gatewaySession: { type: apiKey, in: cookie, name: adhya_session }

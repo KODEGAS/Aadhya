@@ -92,4 +92,28 @@ class ClinicalController {
     Map<String, Object> child(@PathVariable String id, HttpServletRequest request) {
         return service.getChild(id, actors.identity(request));
     }
+
+    @PostMapping("/patients/{patientId}/medication-requests")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String, Object> medicationRequest(@PathVariable String patientId, @RequestBody ObjectNode body,
+                                           @RequestHeader("Idempotency-Key") String requestId, HttpServletRequest request) {
+        return service.createMedicationRequest(patientId, body, requestId, actors.identity(request));
+    }
+
+    @GetMapping("/patients/{patientId}/medication-requests")
+    List<Map<String, Object>> medicationRequests(@PathVariable String patientId, HttpServletRequest request) {
+        return service.medicationRequests(patientId, actors.identity(request));
+    }
+
+    @PostMapping("/children/{childId}/chdr")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String, Object> chdr(@PathVariable String childId, @RequestBody ObjectNode body,
+                              @RequestHeader("Idempotency-Key") String requestId, HttpServletRequest request) {
+        return service.createChdrRecord(childId, body, requestId, actors.identity(request));
+    }
+
+    @GetMapping("/children/{childId}/chdr")
+    List<Map<String, Object>> chdrRecords(@PathVariable String childId, HttpServletRequest request) {
+        return service.chdr(childId, actors.identity(request));
+    }
 }

@@ -1,24 +1,74 @@
 package com.adhya.careops;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/internal/v1/events")
 class OperationsController {
     private final InternalServiceAuth auth;
     private final OperationsService service;
+    private final CareOpsActorContext actors;
 
-    OperationsController(InternalServiceAuth auth, OperationsService service) {
+    OperationsController(InternalServiceAuth auth, OperationsService service, CareOpsActorContext actors) {
         this.auth = auth;
         this.service = service;
+        this.actors = actors;
     }
 
-    @PostMapping
+    @PostMapping("/internal/v1/events")
     @ResponseStatus(HttpStatus.ACCEPTED)
     void accept(@RequestHeader("X-Adhya-Service-Key") String key, @RequestBody JsonNode event) {
         auth.require(key);
         service.acceptEvent(event);
+    }
+
+    @PostMapping("/api/v1/appointments")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String, Object> createAppointment(@RequestBody ObjectNode body, @RequestHeader("Idempotency-Key") String requestId, HttpServletRequest request) {
+        return service.createAppointment(body, actors.identity(request), requestId);
+    }
+
+    @GetMapping("/api/v1/appointments")
+    List<Map<String, Object>> appointments(HttpServletRequest request) {
+        return service.appointments(actors.identity(request));
+    }
+
+    @PostMapping("/api/v1/appointments/{id}/{action}")
+    Map<String, Object> transitionAppointment(@PathVariable String id, @PathVariable String action, HttpServletRequest request) {
+        String status = switch (action) {
+            case "cancel" -> "CANCELLED";
+            case "complete" -> "COMPLETED";
+            case "no-show" -> "NO_SHOW";
+            default -> throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown appointment action.");
+        };
+        return service.transitionAppointment(id, status, actors.identity(request));
+    }
+
+    @PostMapping("/api/v1/medication-collections")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String, Object> createCollection(@RequestBody ObjectNode body, HttpServletRequest request) {
+        body.put("idempotencyKey", request.getHeader("Idempotency-Key"));
+        return service.createCollection(body, actors.identity(request));
+    }
+
+    @GetMapping("/api/v1/medication-collections")
+    List<Map<String, Object>> collections(HttpServletRequest request) {
+        return service.collections(actors.identity(request));
+    }
+
+    @PostMapping("/api/v1/medication-collections/{id}/collect")
+    Map<String, Object> collect(@PathVariable String id, HttpServletRequest request) {
+        return service.collect(id, actors.identity(request));
+    }
+
+    @PostMapping("/api/v1/chdr/tasks")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String, Object> chdrTask(@RequestBody ObjectNode body, HttpServletRequest request) {
+        return service.createChdrTask(body, actors.identity(request));
     }
 }

@@ -128,4 +128,56 @@ class FhirAdapter {
             .putObject("valueReference").put("reference", "Patient/child-" + childId);
         return resource;
     }
+
+    ObjectNode medicationRequest(String id, String patientId, String actorId, ObjectNode input) {
+        var resource = mapper.createObjectNode().put("resourceType", "MedicationRequest")
+            .put("id", "medication-request-" + id).put("status", "active").put("intent", "order");
+        resource.putObject("subject").put("reference", "Patient/" + patientId);
+        resource.putObject("requester").put("reference", "Practitioner/" + actorId);
+        resource.put("authoredOn", java.time.OffsetDateTime.now().toString());
+        resource.putObject("medicationCodeableConcept").put("text", input.path("medication").asText("Synthetic medication"));
+        resource.putObject("dosageInstruction").put("text", input.path("dosage").asText("As directed by clinician"));
+        return resource;
+    }
+
+    ObjectNode questionnaireResponse(String id, String patientId, String actorId, ObjectNode input) {
+        var resource = mapper.createObjectNode().put("resourceType", "QuestionnaireResponse")
+            .put("id", "questionnaire-response-" + id).put("status", "completed")
+            .put("authored", java.time.OffsetDateTime.now().toString());
+        resource.putObject("subject").put("reference", "Patient/" + patientId);
+        resource.putObject("author").put("reference", "Practitioner/" + actorId);
+        resource.putObject("questionnaire").put("reference", input.path("questionnaire").asText("Questionnaire/synthetic-chdr-v1"));
+        if (input.has("items")) resource.set("item", input.path("items"));
+        return resource;
+    }
+
+    ObjectNode childObservation(String id, String patientId, String actorId, ObjectNode input) {
+        var resource = mapper.createObjectNode().put("resourceType", "Observation")
+            .put("id", "child-observation-" + id).put("status", "final")
+            .put("effectiveDateTime", input.path("date").asText());
+        resource.putObject("subject").put("reference", "Patient/" + patientId);
+        resource.putArray("performer").addObject().put("reference", "Practitioner/" + actorId);
+        resource.putObject("code").put("text", input.path("type").asText("Child health observation"));
+        resource.set("valueQuantity", input.path("value"));
+        return resource;
+    }
+
+    ObjectNode immunization(String id, String patientId, String actorId, ObjectNode input) {
+        var resource = mapper.createObjectNode().put("resourceType", "Immunization")
+            .put("id", "immunization-" + id).put("status", "completed")
+            .put("occurrenceDateTime", input.path("date").asText());
+        resource.putObject("patient").put("reference", "Patient/" + patientId);
+        resource.putArray("performer").addObject().putObject("actor").put("reference", "Practitioner/" + actorId);
+        resource.putObject("vaccineCode").put("text", input.path("vaccine").asText("Synthetic vaccine"));
+        return resource;
+    }
+
+    ObjectNode provenance(String id, String patientId, String actorId, String targetType, String targetId) {
+        var resource = mapper.createObjectNode().put("resourceType", "Provenance")
+            .put("id", "provenance-" + id).put("recorded", java.time.OffsetDateTime.now().toString());
+        resource.putArray("target").addObject().put("reference", targetType + "/" + targetId);
+        resource.putArray("agent").addObject().putObject("who").put("reference", "Practitioner/" + actorId);
+        resource.putObject("entity").put("role", "source").putObject("what").put("reference", "Patient/" + patientId);
+        return resource;
+    }
 }

@@ -43,6 +43,18 @@ type ClinicalData = {
 };
 type Workspace = { clinical: ClinicalData; chdr: DB; alerts: Alert[]; audit: AuditEntry[] };
 type Snapshot = Workspace & { users: User[] };
+type CareAppointment = {
+  id: string;
+  fhir_patient_id?: string;
+  patientId?: string;
+  starts_at?: string;
+  date?: string;
+  time?: string;
+  reason?: string | null;
+  type?: string;
+  status: string;
+  clinic: string;
+};
 export type WorkspaceHealth = {
   api: string;
   iam: string;
@@ -157,17 +169,42 @@ export function WorkspaceProvider({
   const refresh = useCallback(async () => {
     const version = ++sequence.current;
     try {
-      const [workspace, alerts, accounts, identityAudit] = await Promise.all([
+      const [workspace, alerts, accounts, identityAudit, careAppointments] = await Promise.all([
         api<Workspace>("/portal/summary"),
         api<Alert[]>("/alerts"),
         role === "ADMIN" ? api<User[]>("/admin/users") : Promise.resolve([]),
         role === "ADMIN" ? api<AuditEntry[]>("/admin/iam-audit") : Promise.resolve([]),
+        api<CareAppointment[]>("/appointments"),
       ]);
       if (version !== sequence.current) return;
       const audit = [...workspace.audit, ...identityAudit].sort(
         (a, b) => Date.parse(b.at) - Date.parse(a.at),
       );
-      setData({ ...workspace, alerts, audit, users: accounts });
+      const migratedAppointments: Appointment[] = careAppointments.map((item) => ({
+        id: item.id,
+        patientId: item.fhir_patient_id ?? item.patientId ?? "",
+        patientName: "",
+        date: (item.starts_at ?? item.date ?? "").slice(0, 10),
+        time: item.time ?? (item.starts_at ?? "").slice(11, 16),
+        type: item.reason || item.type || "Clinic appointment",
+        clinic: item.clinic,
+        provider: "Care team",
+        status:
+          item.status === "COMPLETED"
+            ? "COMPLETED"
+            : item.status === "CANCELLED"
+              ? "CANCELLED"
+              : item.status === "NO_SHOW"
+                ? "MISSED"
+                : "SCHEDULED",
+      }));
+      setData({
+        ...workspace,
+        clinical: { ...workspace.clinical, appointments: migratedAppointments },
+        alerts,
+        audit,
+        users: accounts,
+      });
       setFault("");
     } catch (error) {
       if (version !== sequence.current) return;

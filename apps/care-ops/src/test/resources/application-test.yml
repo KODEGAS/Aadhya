@@ -10,6 +10,7 @@ spring:
     locations: classpath:db/migration-h2
 
 adhya:
+  fhir-url: http://127.0.0.1:9090/fhir/r4
   internal-service-key: test-service-key
   iam-url: http://127.0.0.1:8081
   gateway-key: test-gateway-key-123456789012345678901234

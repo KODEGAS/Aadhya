@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import jakarta.servlet.http.HttpServletRequest;
@@ -44,10 +45,10 @@ class ClinicalService {
             throw ApiProblem.conflict("This request ID was already used.");
         ObjectNode resource = fhir.patient(id, name, dob, opd);
         fhir.write(resource);
-        db.update("INSERT INTO clinical_record(kind,id,mother_id,payload,version,fhir_resource_type,fhir_resource_id) VALUES(?,?,?,?,?,?,?)",
-            "mother", id, id, record.toString(), 1, "Patient", "mother-" + id);
-        db.update("INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state) VALUES(?,?,?,?,?)",
-            requestId, "mother", id, hash, "APPLIED");
+        db.update("INSERT INTO clinical_record(kind,id,mother_id,payload,version,fhir_resource_type,fhir_resource_id,actor_user_id,actor_role,actor_clinic,subject_fhir_id,correlation_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "mother", id, id, record.toString(), 1, "Patient", "mother-" + id, actor.id(), actor.role(), actor.clinic(), "mother-" + id, requestId);
+        db.update("INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state,actor_user_id,actor_role,correlation_id) VALUES(?,?,?,?,?,?,?,?)",
+            requestId, "mother", id, hash, "APPLIED", actor.id(), actor.role(), requestId);
         db.update("INSERT INTO clinical_outbox(event_id,partition_key,event_type,payload) VALUES(?,?,?,?::jsonb)",
             UUID.randomUUID(), "mother-" + id, "clinical.patient.upserted.v1",
             event("clinical.patient.upserted.v1", "mother-" + id, id, record).toString());
@@ -72,10 +73,10 @@ class ClinicalService {
         ObjectNode record = input.deepCopy().put("id", id).put("motherId", motherId).put("status", "ACTIVE");
         ObjectNode resource = fhir.pregnancy(id, motherId, lmp);
         fhir.write(resource);
-        db.update("INSERT INTO clinical_record(kind,id,mother_id,payload,version,fhir_resource_type,fhir_resource_id) VALUES(?,?,?,?,?,?,?)",
-            "pregnancy", id, motherId, record.toString(), 1, "EpisodeOfCare", "pregnancy-" + id);
-        db.update("INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state) VALUES(?,?,?,?,?)",
-            requestId, "pregnancy", id, hash(requestId + record), "APPLIED");
+        db.update("INSERT INTO clinical_record(kind,id,mother_id,payload,version,fhir_resource_type,fhir_resource_id,actor_user_id,actor_role,actor_clinic,subject_fhir_id,correlation_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "pregnancy", id, motherId, record.toString(), 1, "EpisodeOfCare", "pregnancy-" + id, actor.id(), actor.role(), actor.clinic(), "mother-" + motherId, requestId);
+        db.update("INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state,actor_user_id,actor_role,correlation_id) VALUES(?,?,?,?,?,?,?,?)",
+            requestId, "pregnancy", id, hash(requestId + record), "APPLIED", actor.id(), actor.role(), requestId);
         db.update("INSERT INTO clinical_outbox(event_id,partition_key,event_type,payload) VALUES(?,?,?,?::jsonb)",
             UUID.randomUUID(), "mother-" + motherId, "clinical.pregnancy.created.v1",
             event("clinical.pregnancy.created.v1", "mother-" + motherId, id, record).toString());
@@ -98,7 +99,7 @@ class ClinicalService {
         ObjectNode record = input.deepCopy().put("id", id).put("pregnancyId", pregnancyId).put("recordedBy", actor.name());
         fhir.write(fhir.observation(id, parent.motherId(), pregnancyId, record));
         return persist("observation", id, parent.motherId(), record, "Observation", "observation-" + id,
-            "clinical.observation.recorded.v1", requestId);
+            "clinical.observation.recorded.v1", requestId, actor);
     }
 
     @Transactional(readOnly = true)
@@ -116,7 +117,7 @@ class ClinicalService {
         ObjectNode record = input.deepCopy().put("id", id).put("pregnancyId", pregnancyId).put("sonographer", actor.name());
         fhir.write(fhir.ultrasound(id, parent.motherId(), pregnancyId, record));
         return persist("ultrasound", id, parent.motherId(), record, "DiagnosticReport", "ultrasound-" + id,
-            "clinical.ultrasound.recorded.v1", requestId);
+            "clinical.ultrasound.recorded.v1", requestId, actor);
     }
 
     @Transactional(readOnly = true)
@@ -145,9 +146,9 @@ class ClinicalService {
             .add(fhir.delivery(pregnancyId, parent.motherId(), pregnancyId, delivery, childId));
         fhir.writeTransaction(resources);
         persist("child", childId, parent.motherId(), child, "Patient", "child-" + childId,
-            "clinical.child.linked.v1", requestId + ".child");
+            "clinical.child.linked.v1", requestId + ".child", actor);
         Map<String, Object> saved = persist("delivery", pregnancyId, parent.motherId(), delivery, "Encounter", "delivery-" + pregnancyId,
-            "clinical.delivery.recorded.v1", requestId);
+            "clinical.delivery.recorded.v1", requestId, actor);
         db.update("UPDATE clinical_record SET payload = jsonb_set(payload, '{status}', to_jsonb(?::text), true), version = version + 1 WHERE kind='pregnancy' AND id=?",
             "DELIVERED", pregnancyId);
         return saved;
@@ -175,15 +176,91 @@ class ClinicalService {
         return child;
     }
 
+    @Transactional
+    Map<String, Object> createMedicationRequest(String patientId, ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
+        requireProvider(actor);
+        requireRequestId(requestId);
+        Map<String, Object> childOrMother = findBySubject(patientId);
+        authorize(actor, String.valueOf(childOrMother.get("motherId")), (ObjectNode) childOrMother.get("data"));
+        required(input, "medication");
+        required(input, "dosage");
+        String id = UUID.randomUUID().toString();
+        String fhirId = "medication-request-" + id;
+        fhir.write(fhir.medicationRequest(id, patientId, actor.id(), input));
+        fhir.write(fhir.provenance(id, patientId, actor.id(), "MedicationRequest", fhirId));
+        db.update("INSERT INTO clinical_medication_request(id,fhir_resource_id,subject_fhir_id,pregnancy_id,actor_user_id,actor_role,status,payload) VALUES(?,?,?,?,?,?,?,?::jsonb)",
+            id, fhirId, patientId, nullable(input, "pregnancyId"), actor.id(), actor.role(), "ACTIVE", input.deepCopy().put("id", id).toString());
+        db.update("INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state,actor_user_id,actor_role,correlation_id) VALUES(?,?,?,?,?,?,?,?)",
+            requestId, "medication-request", id, hash(requestId + input), "APPLIED", actor.id(), actor.role(), requestId);
+        return Map.of("kind", "MedicationRequest", "id", id, "fhirReference", "MedicationRequest/" + fhirId, "data", input);
+    }
+
+    @Transactional(readOnly = true)
+    List<Map<String, Object>> medicationRequests(String patientId, ClinicalActorContext.Actor actor) {
+        Map<String, Object> subject = findBySubject(patientId);
+        authorize(actor, String.valueOf(subject.get("motherId")), (ObjectNode) subject.get("data"));
+        return db.queryForList("SELECT id,fhir_resource_id,subject_fhir_id,pregnancy_id,actor_user_id,status,payload,created_at FROM clinical_medication_request WHERE subject_fhir_id=? ORDER BY created_at DESC", patientId);
+    }
+
+    @Transactional
+    Map<String, Object> createChdrRecord(String childId, ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
+        requireProvider(actor);
+        requireRequestId(requestId);
+        Map<String, Object> child = find("child", childId);
+        authorize(actor, String.valueOf(((ObjectNode) child.get("data")).path("motherId").asText()), (ObjectNode) child.get("data"));
+        String patientId = "child-" + childId;
+        String type = required(input, "type");
+        String id = UUID.randomUUID().toString();
+        ObjectNode resource;
+        String fhirType;
+        if ("questionnaire".equals(type)) {
+            resource = fhir.questionnaireResponse(id, patientId, actor.id(), input);
+            fhirType = "QuestionnaireResponse";
+        } else if ("immunization".equals(type)) {
+            resource = fhir.immunization(id, patientId, actor.id(), input);
+            fhirType = "Immunization";
+        } else {
+            required(input, "date");
+            resource = fhir.childObservation(id, patientId, actor.id(), input);
+            fhirType = "Observation";
+        }
+        fhir.write(resource);
+        fhir.write(fhir.provenance(id, patientId, actor.id(), fhirType, resource.path("id").asText()));
+        db.update("INSERT INTO clinical_chdr_record(id,fhir_resource_type,fhir_resource_id,subject_fhir_id,actor_user_id,actor_role,encounter_fhir_id,payload) VALUES(?,?,?,?,?,?,?,?::jsonb)",
+            id, fhirType, resource.path("id").asText(), patientId, actor.id(), actor.role(), nullable(input, "encounterFhirId"), input.deepCopy().put("id", id).toString());
+        db.update("INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state,actor_user_id,actor_role,correlation_id) VALUES(?,?,?,?,?,?,?,?)",
+            requestId, "chdr-" + fhirType, id, hash(requestId + input), "APPLIED", actor.id(), actor.role(), requestId);
+        return Map.of("kind", fhirType, "id", id, "fhirReference", fhirType + "/" + resource.path("id").asText(), "data", input);
+    }
+
+    @Transactional(readOnly = true)
+    List<Map<String, Object>> chdr(String childId, ClinicalActorContext.Actor actor) {
+        Map<String, Object> child = find("child", childId);
+        authorize(actor, String.valueOf(((ObjectNode) child.get("data")).path("motherId").asText()), (ObjectNode) child.get("data"));
+        return db.queryForList("SELECT id,fhir_resource_type,fhir_resource_id,subject_fhir_id,actor_user_id,actor_role,encounter_fhir_id,payload,created_at FROM clinical_chdr_record WHERE subject_fhir_id=? ORDER BY created_at DESC", "child-" + childId);
+    }
+
+    private Map<String, Object> findBySubject(String patientId) {
+        String localId = patientId.replaceFirst("^(mother|child)-", "");
+        String kind = patientId.startsWith("child-") ? "child" : "mother";
+        return find(kind, localId);
+    }
+
+    private static String nullable(ObjectNode input, String field) {
+        return input.hasNonNull(field) && !input.path(field).asText().isBlank() ? input.path(field).asText() : null;
+    }
+
     private Map<String, Object> persist(String kind, String id, String motherId, ObjectNode record,
-                                        String fhirType, String fhirId, String eventType, String requestId) {
+                                        String fhirType, String fhirId, String eventType, String requestId,
+                                        ClinicalActorContext.Actor actor) {
         requireRequestId(requestId);
         if (db.queryForObject("SELECT count(*) FROM clinical_command WHERE request_id=?", Integer.class, requestId) > 0)
             throw ApiProblem.conflict("This request ID was already used.");
-        db.update("INSERT INTO clinical_record(kind,id,mother_id,payload,version,fhir_resource_type,fhir_resource_id) VALUES(?,?,?,?,?,?,?)",
-            kind, id, motherId, record.toString(), 1, fhirType, fhirId);
-        db.update("INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state) VALUES(?,?,?,?,?)",
-            requestId, kind, id, hash(requestId + record), "APPLIED");
+        String subject = "child".equals(kind) ? "child-" + id : "mother-" + motherId;
+        db.update("INSERT INTO clinical_record(kind,id,mother_id,payload,version,fhir_resource_type,fhir_resource_id,actor_user_id,actor_role,actor_clinic,subject_fhir_id,correlation_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            kind, id, motherId, record.toString(), 1, fhirType, fhirId, actor.id(), actor.role(), actor.clinic(), subject, requestId);
+        db.update("INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state,actor_user_id,actor_role,correlation_id) VALUES(?,?,?,?,?,?,?,?)",
+            requestId, kind, id, hash(requestId + record), "APPLIED", actor.id(), actor.role(), requestId);
         db.update("INSERT INTO clinical_outbox(event_id,partition_key,event_type,payload) VALUES(?,?,?,?::jsonb)",
             UUID.randomUUID(), "mother-" + motherId, eventType,
             event(eventType, "mother-" + motherId, id, record).toString());

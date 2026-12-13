@@ -1,0 +1,52 @@
+openapi: 3.1.0
+info:
+  title: Adhya Maternal Clinical Workflow API
+  version: 1.0.0
+  description: FHIR-backed medication and child health records.
+servers:
+  - url: /api/v1
+security:
+  - gatewaySession: []
+paths:
+  /patients/{patientId}/medication-requests:
+    parameters: [{ $ref: '#/components/parameters/PatientId' }]
+    get: { operationId: listMedicationRequests, responses: { '200': { description: Authorized MedicationRequest records } } }
+    post:
+      operationId: createMedicationRequest
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/MedicationRequest' } } } }
+      responses: { '201': { description: MedicationRequest and Provenance created } }
+  /children/{childId}/chdr:
+    parameters: [{ $ref: '#/components/parameters/ChildId' }]
+    get: { operationId: listChdrRecords, responses: { '200': { description: Authorized child records } } }
+    post:
+      operationId: createChdrRecord
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ChdrRecord' } } } }
+      responses: { '201': { description: FHIR QuestionnaireResponse, Observation, or Immunization created } }
+components:
+  parameters:
+    PatientId: { name: patientId, in: path, required: true, schema: { type: string, minLength: 1 } }
+    ChildId: { name: childId, in: path, required: true, schema: { type: string, minLength: 1 } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 80 } }
+  schemas:
+    MedicationRequest:
+      type: object
+      required: [medication, dosage]
+      properties:
+        medication: { type: string, minLength: 1 }
+        dosage: { type: string, minLength: 1 }
+        pregnancyId: { type: string }
+    ChdrRecord:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string, enum: [questionnaire, observation, immunization] }
+        questionnaire: { type: string }
+        items: { type: array, items: { type: object } }
+        date: { type: string, format: date }
+        vaccine: { type: string }
+        value: { type: object }
+        encounterFhirId: { type: string }
+  securitySchemes:
+    gatewaySession: { type: apiKey, in: cookie, name: adhya_session }

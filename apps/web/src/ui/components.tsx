@@ -13,7 +13,6 @@ import {
   type Icon,
 } from "@phosphor-icons/react";
 import { format, parseISO } from "date-fns";
-import { useDemo, type ViewState } from "./demo";
 
 export const date = (value: string, pattern = "d MMM yyyy") => {
   const parsed = parseISO(value.replace(" ", "T"));
@@ -241,17 +240,11 @@ export function Empty({
   );
 }
 
-export function ViewBoundary({ children }: { children: ReactNode }) {
-  const { state, setState } = useDemo();
-  if (state === "ready") return children;
-  return <ScreenState state={state} onRetry={() => setState("ready")} />;
-}
-
 export function ScreenState({
   state,
   onRetry,
 }: {
-  state: Exclude<ViewState, "ready">;
+  state: "loading" | "error";
   onRetry?: () => void;
 }) {
   if (state === "loading")
@@ -259,25 +252,11 @@ export function ScreenState({
       <section className="panel state-panel" role="status">
         <div className="loading-label">
           <CircleNotchIcon className="spin" />
-          Loading preview
+          Loading workspace
         </div>
         <div className="skeleton" />
         <div className="skeleton short" />
         <div className="skeleton" />
-      </section>
-    );
-  if (state === "empty")
-    return (
-      <section className="panel state-panel">
-        <Empty
-          title="No records to display"
-          detail="Use the demo records to explore this view."
-          action={
-            <button className="button primary" onClick={onRetry}>
-              Restore demo records
-            </button>
-          }
-        />
       </section>
     );
   return (
@@ -285,7 +264,7 @@ export function ScreenState({
       <div className="empty-state" role="alert">
         <IconTile icon={WarningCircleIcon} tone="amber" />
         <h2>We couldn’t load this view</h2>
-        <p>The preview data is temporarily unavailable.</p>
+        <p>The service is temporarily unavailable.</p>
         <button className="button primary" onClick={onRetry}>
           <ArrowClockwiseIcon />
           Retry

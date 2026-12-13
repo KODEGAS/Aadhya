@@ -1,0 +1,16 @@
+server:
+  address: ${ADHYA_CARE_OPS_ADDRESS:127.0.0.1}
+  port: ${ADHYA_CARE_OPS_PORT:8083}
+  shutdown: graceful
+
+spring:
+  application:
+    name: adhya-care-ops
+  kafka:
+    bootstrap-servers: ${ADHYA_KAFKA:127.0.0.1:19092}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus

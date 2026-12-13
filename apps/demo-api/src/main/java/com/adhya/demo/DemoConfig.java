@@ -13,15 +13,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 class DemoConfig {
     @Bean(destroyMethod = "close")
     HikariDataSource clinicalSource(@Value("${adhya.clinical-db}") String url,
-                                    @Value("${adhya.db-user}") String user,
-                                    @Value("${adhya.db-password}") String password) {
+                                    @Value("${adhya.clinical-db-user}") String user,
+                                    @Value("${adhya.clinical-db-password}") String password) {
         return source("clinical", url, user, password);
     }
 
     @Bean(destroyMethod = "close")
     HikariDataSource opsSource(@Value("${adhya.ops-db}") String url,
-                               @Value("${adhya.db-user}") String user,
-                               @Value("${adhya.db-password}") String password) {
+                               @Value("${adhya.ops-db-user}") String user,
+                               @Value("${adhya.ops-db-password}") String password) {
         return source("ops", url, user, password);
     }
 

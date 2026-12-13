@@ -33,19 +33,17 @@ class DemoApi {
     private final CareOperations operations;
     private final DemoEventWorker events;
     private final FhirAdapter fhir;
-    private final DemoSeed seed;
 
     DemoApi(ActorContext actorContext, ClinicalRecords records, CareOperations operations,
-            DemoEventWorker events, FhirAdapter fhir, DemoSeed seed) {
+            DemoEventWorker events, FhirAdapter fhir) {
         this.actorContext = actorContext;
         this.records = records;
         this.operations = operations;
         this.events = events;
         this.fhir = fhir;
-        this.seed = seed;
     }
 
-    @GetMapping({"/demo/workspace","/portal/summary"})
+    @GetMapping("/portal/summary")
     Map<String,Object> workspace(HttpServletRequest request) {
         Actor actor = actorContext.identity(request);
         var views = new LinkedHashMap<String,Object>();
@@ -60,12 +58,18 @@ class DemoApi {
                 .sorted(Comparator.comparing(row -> row.data().path("date").asText()))
                 .map(this::weight).flatMap(Optional::stream).toList());
         } else views.put("weightTrend", List.of());
-        views.put("registrationsByMonth", actor.provider() ? seed.registrations() : List.of());
+        var registrations = new TreeMap<String, Long>();
+        if (actor.provider()) for (Record mother : visible("mothers", actor)) {
+            String registered = mother.data().path("registeredAt").asText();
+            if (registered.length() >= 7) registrations.merge(registered.substring(0, 7), 1L, Long::sum);
+        }
+        views.put("registrationsByMonth", registrations.entrySet().stream()
+            .map(entry -> Map.of("month", entry.getKey(), "count", entry.getValue())).toList());
         List<Record> children = actor.admin() ? List.of() : visible("children",actor);
         var chdr = new LinkedHashMap<String,Object>();
         chdr.put("children", children.stream().map(this::view).toList());
         for (String kind : DemoSeed.CHILD_RECORDS) {
-            chdr.put(kind, actor.admin() ? List.of() : visible(kind,actor).stream().map(this::view).toList());
+            chdr.put(kind, actor.admin() ? List.of() : visible(kind,actor).stream().map(row -> childView(row, actor)).toList());
         }
         chdr.put("acks",operations.reminderAcks(children.stream().map(Record::id).toList()));
         var audit = records.auditLog();
@@ -106,6 +110,31 @@ class DemoApi {
                 .toLowerCase(Locale.ROOT).contains(query)).skip(offset).limit(limit).map(this::view).toList();
     }
 
+    @GetMapping("/internal/workspace/assignment")
+    Map<String, String> assignment(@RequestParam String clinic, @RequestParam(defaultValue = "") String opd,
+                                   HttpServletRequest request) {
+        actorContext.requireGateway(request);
+        if (records.findByValue("clinics", "name", clinic) == null) throw ApiProblem.absent();
+        if (opd.isBlank()) return Map.of();
+        var mother = records.findByValue("mothers", "opd", opd);
+        if (mother == null || !clinic.equals(mother.data().path("clinic").asText())) throw ApiProblem.absent();
+        return Map.of("patientId", mother.id());
+    }
+
+    @PostMapping("/admin/clinics")
+    @ResponseStatus(HttpStatus.CREATED)
+    ObjectNode clinic(@RequestBody ObjectNode body, HttpServletRequest request) {
+        Actor actor = actorContext.identity(request);
+        if (!actor.admin()) throw ApiProblem.forbidden();
+        var value = fields(body,"name","district","type","address","phone","lead");
+        value.put("name", text(value,"name",120));
+        text(value,"district",100);
+        choice(value,"type","MOH clinic","Hospital");
+        text(value,"address",300);
+        value.putArray("sessions");
+        return write("clinics", command(request).toString(), "", null, value, body, actor, request);
+    }
+
     @GetMapping("/patients/mothers/{id}")
     ObjectNode mother(@PathVariable String id, HttpServletRequest request) {
         var actor = actorContext.identity(request);
@@ -119,8 +148,10 @@ class DemoApi {
     ObjectNode mother(@RequestBody ObjectNode body, HttpServletRequest request) {
         Actor actor = provider(request);
         ObjectNode input = fields(body,"name","dob","phone","district","bloodGroup","midwife","risk","opd");
-        text(input,"name",100); date(input,"dob"); text(input,"opd",64);
-        input.put("clinic",actor.clinic());
+        text(input,"name",100);
+        if (date(input,"dob").isAfter(today())) throw ApiProblem.bad("Date of birth cannot be in the future.");
+        input.put("opd", text(input,"opd",64));
+        input.put("clinic",actor.clinic()).put("registeredAt", today().toString());
         if (!input.has("risk")) input.put("risk","LOW");
         choice(input,"risk","LOW","MODERATE","HIGH");
         String id = command(request).toString();
@@ -257,8 +288,8 @@ class DemoApi {
             "specialCareReasons","observations");
         text(value,"name",100); text(value,"motherName",100); text(value,"regNo",64); choice(value,"sex","M","F");
         LocalDate birth = date(value,"dob"); LocalDate registration = date(value,"regDate");
-        if (registration.isBefore(birth) || registration.isAfter(birth.plusMonths(61)))
-            throw ApiProblem.bad("Registration must fall within the 0–60 month demo range.");
+        if (registration.isBefore(birth) || registration.isAfter(today()) || !registration.isBefore(birth.plusMonths(61)))
+            throw ApiProblem.bad("Registration must fall within the child's first 61 months and be dated today or earlier.");
         positive(value,"birthWeightKg"); positive(value,"birthLengthCm");
         String patient = value.path("motherAccountId").asText("");
         if (!patient.isBlank()) {
@@ -275,7 +306,8 @@ class DemoApi {
     List<ObjectNode> childRecords(@PathVariable String id,@PathVariable String section,HttpServletRequest request) {
         Actor actor = actorContext.identity(request);
         scoped("children",id,actor,request);
-        return visible(CHDR_PATHS.get(section),actor).stream().filter(row -> id.equals(row.child())).map(this::view).toList();
+        return visible(CHDR_PATHS.get(section),actor).stream().filter(row -> id.equals(row.child()))
+            .map(row -> childView(row, actor)).toList();
     }
 
     @PostMapping("/children/{id}/{section:growth|vaccinations|visits|feeding|supplements|assessments|dental|risks|special-care}")
@@ -352,8 +384,8 @@ class DemoApi {
         };
         LocalDate recorded = date(value, kind.equals("risks") ? "identified" : "date");
         LocalDate birth = LocalDate.parse(child.data().path("dob").asText());
-        if (recorded.isBefore(birth) || recorded.isAfter(birth.plusMonths(61)))
-            throw ApiProblem.bad("The record date is outside the demo CHDR age range.");
+        if (recorded.isBefore(birth) || recorded.isAfter(today()) || !recorded.isBefore(birth.plusMonths(61)))
+            throw ApiProblem.bad("The record date is outside the CHDR age range or is in the future.");
         return value;
     }
 
@@ -516,9 +548,7 @@ class DemoApi {
     }
 
     private List<Record> visible(String kind,Actor actor) {
-        return records.list(kind).stream().filter(row -> kind.equals("clinics")
-            ? (actor.admin() || actor.clinic().equals(row.data().path("name").asText()))
-            : records.canRead(actor,row)).toList();
+        return records.listVisible(kind,actor);
     }
 
     private ObjectNode write(String kind,String id,String mother,String child,ObjectNode payload,ObjectNode submitted,
@@ -534,6 +564,12 @@ class DemoApi {
         var payload = row.data().deepCopy().put("version",row.version());
         payload.remove(List.of("requestId","lastCorrectionId","operationId"));
         if (row.kind().equals("medications")) payload.put("collected",operations.collected(row.id()));
+        return payload;
+    }
+
+    private ObjectNode childView(Record record, Actor actor) {
+        ObjectNode payload = view(record);
+        if (actor.mother()) payload.remove("history");
         return payload;
     }
 
@@ -577,6 +613,9 @@ class DemoApi {
     private static LocalDate date(JsonNode source,String field) {
         try { return LocalDate.parse(text(source,field,10)); }
         catch (java.time.format.DateTimeParseException invalid) { throw ApiProblem.bad("Check the " + field + " date."); }
+    }
+    private static LocalDate today() {
+        return LocalDate.now(java.time.ZoneId.of("Asia/Colombo"));
     }
     private static void time(JsonNode source,String field) {
         try { LocalTime.parse(text(source,field,5)); }

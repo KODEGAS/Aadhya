@@ -1,6 +1,6 @@
 # Adhya IAM Service
 
-The integrated demo runs this service with the `demo` profile and the same-origin Next.js gateway. That profile supports the synthetic role picker, Argon2 password login, browser sessions, signed JWTs, refresh rotation, demo account administration, and IAM audit events. See the [integrated demo guide](../../docs/development/integrated-demo.md) for startup and verification.
+The local system runs this service with the `workspace` profile and the same-origin Next.js gateway. The profile supports Argon2 password login, server-backed browser sessions, temporary password replacement, account administration, and IAM audit events. See the [local workspace guide](../../docs/development/local-workspace.md) for provisioning and verification.
 
 Spring Boot identity and access management service. This service is the identity authority for Adhya; WSO2 API Manager remains the API gateway.
 

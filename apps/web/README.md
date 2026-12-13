@@ -4,7 +4,7 @@ Frontend for the Adhya maternal and child health platform.
 
 The redesigned frontend uses Next.js App Router, React 19, Tailwind CSS v4, Phosphor icons, and Recharts. See [DESIGN.md](../../DESIGN.md) for typography, palette, and interaction rules.
 
-The Next.js UI uses synthetic data and demo accounts. The [integrated demo](../../docs/development/integrated-demo.md) saves CHDR records through the API and shares authorized records across browser sessions.
+The Next.js UI requires a provisioned account and opens the portal assigned by IAM. The [local workspace guide](../../docs/development/local-workspace.md) covers startup, account provisioning, and verification with synthetic records.
 
 ## Run locally
 
@@ -14,18 +14,20 @@ npm ci
 npm run dev
 ```
 
-Start the dependencies in the [integrated demo run guide](../../docs/development/integrated-demo.md) before opening `http://127.0.0.1:3000`. Use the role switcher in the header to open a demo account. The **Preview states** menu demonstrates loading, empty, and error states.
+Use the workspace launcher to configure and start the authenticated services before opening `http://127.0.0.1:3000/login`.
 
 ## Pages
 
 | Route | Page |
 | --- | --- |
-| `/` or `/mother` | Mother dashboard, pregnancy timeline, appointments, medicines and linked child records |
+| `/` | Public landing page, portal and language previews, and onboarding walkthrough |
+| `/login` | Sign in to the workspace assigned to your account |
+| `/mother` | Mother dashboard, pregnancy timeline, appointments, medicines and linked child records |
 | `/clinical` | Clinical dashboard, patient registry, pregnancy workspaces, alerts, clinics and reports |
 | `/midwife` | Child registry, growth charts, vaccinations, assessments, follow-ups and reports |
 | `/admin` | Administration dashboard, users and audit logs |
 
-To try the shared child record, select **Family CHDR** in the mother portal. When registering a synthetic child as the midwife, select **Share with the demo mother account** to add it to that view.
+To try the shared child record with synthetic data, link it to the mother's registered record in the Midwife portal. Provision the Mother account with the same clinic and maternal OPD number in Admin. The account holder can then open **Family CHDR**.
 
 See the [companion import notes](../../docs/architecture/companion/README.md) for source and backend planning documents.
 

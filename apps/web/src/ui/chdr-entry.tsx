@@ -11,9 +11,10 @@ import {
   SUPPLEMENT_TYPES,
   VACCINE_SCHEDULE,
 } from "@/lib/chdr/schedule";
-import { CURRENT_PHM, type Answer, type AssessmentRec, type ChildRec } from "@/lib/chdr/store";
+import type { Answer, AssessmentRec, ChildRec } from "@/lib/chdr/store";
 import { Drawer } from "./components";
-import { useChdr } from "./demo";
+import { useChdr, useWorkspace } from "./workspace";
+import { careDate } from "./care-date";
 
 export const entryTitles = {
   vaccines: "Record vaccination",
@@ -27,7 +28,6 @@ export const entryTitles = {
 } as const;
 
 export type EntrySection = keyof typeof entryTitles;
-export const demoDate = "2026-11-04";
 
 const yesNo = [
   ["YES", "Yes"],
@@ -94,12 +94,15 @@ export function ChildEntry({
   onClose: () => void;
 }) {
   const { db, create: insert } = useChdr();
+  const { identity } = useWorkspace();
   const [error, setError] = useState("");
   const [screening, setScreening] = useState<AssessmentRec["kind"]>("vision");
   const [slot, setSlot] = useState(1);
   const childId = child.id;
   const doses = VACCINE_SCHEDULE.filter(
     (item) =>
+      item.code !== "HPV2" &&
+      item.ageMonths <= 60 &&
       (!item.femaleOnly || child.sex === "F") &&
       !db.vaccines.some((record) => record.childId === childId && record.code === item.code),
   );
@@ -128,14 +131,14 @@ export function ChildEntry({
           const code = value("code");
           const batch = value("batch");
           if (!batch || !doses.some((item) => item.code === code)) {
-            setError("Choose a dose and enter its demo batch number.");
+            setError("Choose a dose and enter its batch number.");
             return;
           }
           await insert("vaccines", {
             ...base,
             code,
             batch,
-            officer: CURRENT_PHM.name,
+            officer: identity.name,
             ...(notes && { remarks: notes }),
           });
           break;
@@ -177,7 +180,7 @@ export function ChildEntry({
             ...base,
             type,
             slotMonths: Number(value("slot")),
-            worker: CURRENT_PHM.name,
+            worker: identity.name,
             ...(value("quantity") && { quantity: Number(value("quantity")) }),
             ...(followUp && { nextDue: followUp }),
             ...(notes && { remarks: notes }),
@@ -228,7 +231,7 @@ export function ChildEntry({
             ...base,
             concern: value("concern"),
             condition: value("condition") === "IMPROVING" ? "IMPROVING" : "OPEN",
-            officer: CURRENT_PHM.name,
+            officer: identity.name,
             ...(value("reason") && { reason: value("reason") }),
             ...(notes && { action: notes }),
           });
@@ -243,7 +246,7 @@ export function ChildEntry({
   return (
     <Drawer title={entryTitles[section]} description={child.name} onClose={onClose}>
       {noOptions ? (
-        <p className="muted">All entries in this demo schedule have been recorded.</p>
+        <p className="muted">All entries in this register have been recorded.</p>
       ) : (
         <form className="app-form" onSubmit={save}>
           <label>
@@ -252,8 +255,8 @@ export function ChildEntry({
               name="date"
               type="date"
               min={child.dob}
-              max={demoDate}
-              defaultValue={demoDate}
+              max={careDate()}
+              defaultValue={careDate()}
               required
             />
           </label>
@@ -264,7 +267,7 @@ export function ChildEntry({
                 label="Vaccine and dose"
                 options={doses.map((item) => [item.code, `${item.vaccine} · ${item.dose}`])}
               />
-              <Text name="batch" label="Demo batch number" required />
+              <Text name="batch" label="Batch number" required />
             </>
           )}
           {section === "visits" && (
@@ -390,7 +393,7 @@ export function ChildEntry({
           )}
           {section === "risks" && (
             <>
-              <Text name="code" label="Demo risk code" required />
+              <Text name="code" label="Risk code" required />
               <Text name="concern" label="Risk description" required />
               <Select
                 name="status"

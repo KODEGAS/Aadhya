@@ -2,7 +2,6 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIcon,
@@ -12,17 +11,12 @@ import {
   CaretDownIcon,
   CaretRightIcon,
   ChartBarIcon,
-  CheckIcon,
   ClipboardTextIcon,
-  FirstAidKitIcon,
-  GearSixIcon,
   HeartbeatIcon,
   HouseIcon,
   ListIcon,
   PillIcon,
-  ShieldCheckIcon,
-  SparkleIcon,
-  StethoscopeIcon,
+  SignOutIcon,
   UserPlusIcon,
   UsersIcon,
   WarningCircleIcon,
@@ -30,9 +24,9 @@ import {
   BuildingsIcon,
   type Icon,
 } from "@phosphor-icons/react";
-import { Card, Drawer, Empty, ScreenState, Status, ViewBoundary } from "./components";
-import { useDemo, type ViewState } from "./demo";
-import { portals, portalKeys, portalHref, type Portal } from "./navigation";
+import { Card, Drawer, Empty, ScreenState, Status } from "./components";
+import { api, useWorkspace, WorkspaceApiError } from "./workspace";
+import { portals, portalHref, type Portal } from "./navigation";
 import { Mother } from "./mother";
 import { Clinical } from "./clinical";
 import { Midwife } from "./midwife";
@@ -56,70 +50,56 @@ const icons: Record<string, Icon> = {
   audit: ClipboardTextIcon,
 };
 
-const roleIcons = {
-  mother: BabyIcon,
-  clinical: StethoscopeIcon,
-  midwife: FirstAidKitIcon,
-  admin: ShieldCheckIcon,
-};
-const stateLabels: Record<ViewState, string> = {
-  ready: "Ready",
-  loading: "Loading",
-  empty: "Empty",
-  error: "Error",
-};
-
-export function Adhya({ path }: { path: string[] }) {
-  const [rawRole = "mother", screen = "overview", record] = path;
-  const role = rawRole as Portal;
+export function Adhya({
+  portal: role,
+  screen,
+  record,
+}: {
+  portal: Portal;
+  screen: string;
+  record?: string | undefined;
+}) {
   const portal = portals[role];
   const page = (portal.pages as Record<string, string>)[screen];
   const [menu, openMenu] = useState(false);
   const [notifications, showNotifications] = useState(false);
-  const roleMenu = useRef<HTMLDetailsElement>(null);
-  const settings = useRef<HTMLDetailsElement>(null);
+  const accountMenu = useRef<HTMLDetailsElement>(null);
   const menuToggle = useRef<HTMLButtonElement>(null);
   const menuClose = useRef<HTMLButtonElement>(null);
-  const {
-    data,
-    state,
-    setState,
-    identity,
-    portal: currentPortal,
-    initialize,
-    switchPortal,
-    busy,
-    fault,
-  } = useDemo();
-  const router = useRouter();
-  const defaultMother = path.length === 0;
-  const inScope = currentPortal === role;
-  const unread = inScope ? data.alerts.filter((alert) => !alert.acknowledged) : [];
+  const { data, identity, refresh, busy, fault } = useWorkspace();
+  const [logoutError, setLogoutError] = useState("");
+  const [signingOut, setSigningOut] = useState(false);
+  const unread = data.alerts.filter((alert) => !alert.acknowledged);
   const View = { mother: Mother, clinical: Clinical, midwife: Midwife, admin: Admin }[role];
 
-  useEffect(() => {
-    void initialize(defaultMother);
-  }, [defaultMother, initialize]);
-
-  async function choosePortal(key: Portal) {
-    if (roleMenu.current) roleMenu.current.open = false;
-    if (await switchPortal(key)) router.push(portalHref(key));
+  async function signOut() {
+    setSigningOut(true);
+    setLogoutError("");
+    try {
+      await api("/auth/logout", "POST");
+      window.location.replace("/login");
+    } catch (error) {
+      if (error instanceof WorkspaceApiError && error.status === 401)
+        window.location.replace("/login");
+      else {
+        setLogoutError("Could not sign out. Try again.");
+        setSigningOut(false);
+      }
+    }
   }
 
   useEffect(() => {
     const closePopover = (event: PointerEvent) => {
       if (!(event.target instanceof Node)) return;
-      for (const item of [roleMenu.current, settings.current]) {
-        if (item?.open && !item.contains(event.target)) item.open = false;
-      }
+      const item = accountMenu.current;
+      if (item?.open && !item.contains(event.target)) item.open = false;
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      for (const item of [roleMenu.current, settings.current]) {
-        if (item?.open) {
-          item.open = false;
-          item.querySelector("summary")?.focus();
-        }
+      const item = accountMenu.current;
+      if (item?.open) {
+        item.open = false;
+        item.querySelector("summary")?.focus();
       }
       if (menu) {
         openMenu(false);
@@ -181,10 +161,7 @@ export function Adhya({ path }: { path: string[] }) {
                 <Link
                   href={portalHref(role, key)}
                   key={key}
-                  onClick={() => {
-                    openMenu(false);
-                    setState("ready");
-                  }}
+                  onClick={() => openMenu(false)}
                   aria-current={key === screen ? "page" : undefined}
                 >
                   <Icon size={22} weight={key === screen ? "duotone" : "regular"} />
@@ -193,36 +170,6 @@ export function Adhya({ path }: { path: string[] }) {
               );
             })}
           </nav>
-        </div>
-        <div className="sidebar-foot">
-          <details ref={settings} className="popover preview-menu">
-            <summary>
-              <GearSixIcon size={21} />
-              Preview states
-              <CaretDownIcon size={14} />
-            </summary>
-            <div className="popover-box">
-              {Object.entries(stateLabels).map(([key, label]) => (
-                <button
-                  key={key}
-                  onClick={() => {
-                    setState(key as ViewState);
-                    if (settings.current) settings.current.open = false;
-                    openMenu(false);
-                  }}
-                >
-                  {label}
-                  {state === key && <CheckIcon />}
-                </button>
-              ))}
-            </div>
-          </details>
-          <div className="demo-tag">
-            <SparkleIcon size={19} weight="duotone" />
-            <span>
-              Demo workspace<small>Synthetic data</small>
-            </span>
-          </div>
         </div>
       </aside>
       <div className="workspace">
@@ -250,36 +197,35 @@ export function Adhya({ path }: { path: string[] }) {
             <strong>{page}</strong>
           </div>
           <div className="top-actions">
-            <details className="popover role-switch" ref={roleMenu}>
-              <summary aria-label="Switch portal">
+            <details className="popover role-switch" ref={accountMenu}>
+              <summary aria-label="Account menu">
                 <span className="role-dot" />
                 <span>{portal.short}</span>
                 <CaretDownIcon size={14} />
               </summary>
               <div className="popover-box">
-                {portalKeys.map((key) => {
-                  const Icon = roleIcons[key];
-                  return (
-                    <Link
-                      href={portalHref(key)}
-                      key={key}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        void choosePortal(key);
-                      }}
-                    >
-                      <Icon size={21} weight="duotone" />
-                      <span>{portals[key].label}</span>
-                      {key === role && <CheckIcon />}
-                    </Link>
-                  );
-                })}
+                {identity.preview ? (
+                  <p className="preview-account-note">Local workspace · Sample records</p>
+                ) : (
+                  <Link href="/account/password">Change password</Link>
+                )}
+                <button type="button" onClick={() => void signOut()} disabled={signingOut}>
+                  Sign out <SignOutIcon size={18} />
+                </button>
+                {logoutError && (
+                  <p className="form-error" role="alert">
+                    {logoutError}
+                  </p>
+                )}
               </div>
             </details>
             <button
               className="icon-button notification-button"
               aria-label="Notifications"
-              onClick={() => showNotifications(true)}
+              onClick={() => {
+                showNotifications(true);
+                void refresh().catch(() => {});
+              }}
             >
               <BellIcon size={21} />
               {unread.length > 0 && <span />}
@@ -287,8 +233,8 @@ export function Adhya({ path }: { path: string[] }) {
             <div className="profile">
               <Avatar role={role} />
               <div>
-                <strong>{inScope ? (identity?.name ?? portal.person) : portal.person}</strong>
-                <small>{portal.role}</small>
+                <strong>{identity.name}</strong>
+                <small>{identity.preview ? "Local preview" : portal.role}</small>
               </div>
             </div>
           </div>
@@ -299,38 +245,24 @@ export function Adhya({ path }: { path: string[] }) {
           ) : fault ? (
             <Card>
               <Empty
-                title="The demo workspace is unavailable"
+                title="The workspace is unavailable"
                 detail={fault}
                 action={
-                  <button className="button primary" onClick={() => void initialize(defaultMother)}>
+                  <button className="button primary" onClick={() => void refresh().catch(() => {})}>
                     Retry
                   </button>
                 }
               />
             </Card>
-          ) : !inScope ? (
-            <Card>
-              <Empty
-                title={portal.label}
-                detail="Open this workspace as a synthetic demo account."
-                action={
-                  <button className="button primary" onClick={() => void choosePortal(role)}>
-                    Open {portal.label.toLowerCase()}
-                  </button>
-                }
-              />
-            </Card>
           ) : (
-            <ViewBoundary>
-              <View screen={screen} record={record} />
-            </ViewBoundary>
+            <View screen={screen} record={record} />
           )}
         </main>
       </div>
       {notifications && (
         <Drawer
           title="Notifications"
-          description="Unread items in this demo workspace."
+          description="Unread items in your workspace."
           onClose={() => showNotifications(false)}
         >
           {unread.length === 0 ? (

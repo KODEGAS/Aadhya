@@ -29,7 +29,7 @@ import {
   Status,
   Table,
 } from "./components";
-import { api, useDemo, type DemoHealth } from "./demo";
+import { api, useWorkspace, type WorkspaceHealth } from "./workspace";
 
 const roles: Role[] = ["PATIENT", "DOCTOR", "NURSE", "MIDWIFE", "ADMIN"];
 
@@ -40,13 +40,14 @@ export function Admin({ screen }: { screen: string; record?: string | undefined 
 }
 
 function Health() {
-  const { data } = useDemo();
+  const { data } = useWorkspace();
+  const [clinicForm, showClinicForm] = useState(false);
   const [lastChecked, setLastChecked] = useState("");
-  const [health, setHealth] = useState<DemoHealth>();
+  const [health, setHealth] = useState<WorkspaceHealth>();
   const [error, setError] = useState("");
   async function check() {
     try {
-      setHealth(await api<DemoHealth>("/admin/health"));
+      setHealth(await api<WorkspaceHealth>("/admin/health"));
       setLastChecked(date(new Date().toISOString(), "HH:mm:ss"));
       setError("");
     } catch (error) {
@@ -74,7 +75,7 @@ function Health() {
     <>
       <Heading
         title="Platform overview"
-        subtitle="Live service and Kafka event health for the synthetic demo."
+        subtitle="Live service and Kafka event health for Adhya."
         action={
           <button className="button secondary" onClick={() => void check()}>
             <ArrowClockwiseIcon />
@@ -86,7 +87,7 @@ function Health() {
         <Stat
           label="Active accounts"
           value={data.users.filter((user) => user.status === "ACTIVE").length}
-          detail="Across all demo roles"
+          detail="Across all roles"
           icon={UsersIcon}
           href="/admin/users"
         />
@@ -114,6 +115,26 @@ function Health() {
           href="/admin/audit"
         />
       </div>
+      <Card
+        title="Clinics"
+        action={
+          <button className="button secondary" onClick={() => showClinicForm(true)}>
+            Add clinic
+          </button>
+        }
+      >
+        <Table
+          header={["Clinic", "District", "Type"]}
+          rows={data.clinical.clinics.map((clinic) => [
+            clinic.id,
+            clinic.name,
+            clinic.district,
+            clinic.type,
+          ])}
+          empty="No clinics configured. Add a clinic before provisioning staff or patient accounts."
+        />
+      </Card>
+      {clinicForm && <ClinicForm onClose={() => showClinicForm(false)} />}
       <Card
         title="Service health"
         subtitle={lastChecked ? `Last checked at ${lastChecked}` : "Current service status"}
@@ -162,8 +183,72 @@ function Health() {
   );
 }
 
+function ClinicForm({ onClose }: { onClose: () => void }) {
+  const { mutate } = useWorkspace();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    const fields = new FormData(event.currentTarget);
+    try {
+      await mutate("/admin/clinics", "POST", Object.fromEntries(fields));
+      onClose();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not save the clinic.");
+      setBusy(false);
+    }
+  }
+  return (
+    <Drawer
+      title="Add clinic"
+      description="Register a site for staff and patient assignments."
+      onClose={onClose}
+    >
+      <form className="app-form" onSubmit={(event) => void submit(event)}>
+        <label>
+          Clinic name
+          <input name="name" required maxLength={120} />
+        </label>
+        <label>
+          District
+          <input name="district" required maxLength={100} />
+        </label>
+        <label>
+          Type
+          <select name="type">
+            <option>MOH clinic</option>
+            <option>Hospital</option>
+          </select>
+        </label>
+        <label>
+          Address
+          <input name="address" required maxLength={300} />
+        </label>
+        <label>
+          Phone
+          <input name="phone" type="tel" maxLength={80} />
+        </label>
+        <label>
+          Clinic lead
+          <input name="lead" maxLength={100} />
+        </label>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <button className="button primary" type="submit" disabled={busy}>
+          Save clinic
+        </button>
+      </form>
+    </Drawer>
+  );
+}
+
 function Users() {
-  const { data, mutate } = useDemo();
+  const { data, mutate } = useWorkspace();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
@@ -196,7 +281,7 @@ function Users() {
     <>
       <Heading
         title="Users & roles"
-        subtitle="Manage demo accounts, access roles and clinic assignments."
+        subtitle="Manage accounts, access roles and clinic assignments."
         action={
           <button className="button primary" onClick={() => setEditing("new")}>
             <PlusIcon />
@@ -281,8 +366,8 @@ function Users() {
         >
           <p>
             {confirm.status === "ACTIVE"
-              ? "This moves the demo account to Suspended and records the change in the audit log."
-              : "This restores the demo account to Active and records the change in the audit log."}
+              ? "This moves the account to Suspended and records the change in the audit log."
+              : "This restores the account to Active and records the change in the audit log."}
           </p>
           {error && (
             <p role="alert" className="form-error">
@@ -304,9 +389,10 @@ function Users() {
 }
 
 function UserForm({ user, onClose }: { user?: User | undefined; onClose: () => void }) {
-  const { data, mutate } = useDemo();
+  const { data, identity, mutate } = useWorkspace();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [role, setRole] = useState<Role>(user?.role ?? "DOCTOR");
   const clinicOptions = [
     ...new Set([
       ...data.clinical.clinics.map((clinic) => clinic.name),
@@ -327,11 +413,14 @@ function UserForm({ user, onClose }: { user?: User | undefined; onClose: () => v
       setError(!name ? "Enter a name for the user." : "An account with this email already exists.");
       return;
     }
+    const temporaryPassword = String(form.get("temporaryPassword") ?? "");
     const entry = {
       name,
       email,
-      role: String(form.get("role")) as Role,
+      role,
       clinic: String(form.get("clinic")),
+      ...(role === "PATIENT" && { patientOpd: String(form.get("patientOpd") ?? "").trim() }),
+      ...(temporaryPassword && { temporaryPassword }),
     };
     setBusy(true);
     setError("");
@@ -351,7 +440,7 @@ function UserForm({ user, onClose }: { user?: User | undefined; onClose: () => v
   return (
     <Drawer
       title={user ? "Edit user" : "Create user"}
-      description="Demo account and access settings"
+      description="Account and access settings"
       onClose={onClose}
     >
       <form className="app-form" onSubmit={submit}>
@@ -360,7 +449,7 @@ function UserForm({ user, onClose }: { user?: User | undefined; onClose: () => v
           <input name="name" defaultValue={user?.name} required />
         </label>
         <label>
-          Demo email
+          Email
           <input
             type="email"
             name="email"
@@ -371,7 +460,12 @@ function UserForm({ user, onClose }: { user?: User | undefined; onClose: () => v
         </label>
         <label>
           Role
-          <select aria-label="Role" name="role" defaultValue={user?.role ?? "PATIENT"}>
+          <select
+            aria-label="Role"
+            name="role"
+            value={role}
+            onChange={(event) => setRole(event.target.value as Role)}
+          >
             {roles.map((role) => (
               <option key={role}>{role}</option>
             ))}
@@ -382,9 +476,15 @@ function UserForm({ user, onClose }: { user?: User | undefined; onClose: () => v
           <select
             aria-label="Assigned clinic"
             name="clinic"
-            defaultValue={user?.clinic ?? "Unassigned"}
+            defaultValue={
+              user?.clinic ?? (clinicOptions.find((name) => name !== "Unassigned") || "")
+            }
+            required
           >
-            <option>Unassigned</option>
+            <option value="" disabled>
+              Choose a clinic
+            </option>
+            {role === "ADMIN" && <option>Unassigned</option>}
             {clinicOptions
               .filter((name) => name !== "Unassigned")
               .map((name) => (
@@ -392,6 +492,31 @@ function UserForm({ user, onClose }: { user?: User | undefined; onClose: () => v
               ))}
           </select>
         </label>
+        {role === "PATIENT" && (
+          <label>
+            Maternal OPD number
+            <input
+              name="patientOpd"
+              defaultValue={user?.patientOpd ?? ""}
+              maxLength={64}
+              required
+            />
+          </label>
+        )}
+        {user?.id !== identity.id && (
+          <label>
+            {user ? "New temporary password (optional)" : "Temporary password"}
+            <input
+              name="temporaryPassword"
+              type="password"
+              autoComplete="new-password"
+              minLength={15}
+              maxLength={128}
+              required={!user}
+            />
+            <small>The account holder must replace this password when signing in.</small>
+          </label>
+        )}
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -412,7 +537,7 @@ function UserForm({ user, onClose }: { user?: User | undefined; onClose: () => v
 }
 
 function AuditLog() {
-  const { data } = useDemo();
+  const { data } = useWorkspace();
   const [query, setQuery] = useState("");
   const [outcome, setOutcome] = useState("all");
   const [role, setRole] = useState("all");
@@ -440,7 +565,7 @@ function AuditLog() {
     <>
       <Heading
         title="Audit log"
-        subtitle="Read-only access to demo clinical and administrative events."
+        subtitle="Read-only access to clinical and administrative events."
         action={
           <button className="button primary" onClick={() => setPreview(true)}>
             <DownloadSimpleIcon />
@@ -501,7 +626,7 @@ function AuditLog() {
           <button
             className="button primary"
             disabled={!filtered.length}
-            onClick={() => downloadText("adhya-demo-audit.csv", exportCsv, "text/csv")}
+            onClick={() => downloadText("adhya-audit.csv", exportCsv, "text/csv")}
           >
             <DownloadSimpleIcon />
             Download CSV

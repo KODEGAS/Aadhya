@@ -6,7 +6,7 @@ server:
   shutdown: graceful
 spring:
   application:
-    name: adhya-demo-api
+    name: adhya-workspace-api
   flyway:
     enabled: false
   kafka:
@@ -20,7 +20,7 @@ spring:
     admin:
       operation-timeout: 5s
     consumer:
-      group-id: adhya-demo-care-ops
+      group-id: ${ADHYA_KAFKA_GROUP:adhya-workspace-care-ops}
       auto-offset-reset: earliest
     listener:
       ack-mode: record
@@ -32,9 +32,12 @@ management:
 adhya:
   iam-url: ${ADHYA_IAM_URL:http://127.0.0.1:8081}
   fhir-url: ${ADHYA_FHIR_URL:http://127.0.0.1:9090/fhir/r4}
-  gateway-key: ${ADHYA_DEMO_GATEWAY_KEY}
+  gateway-key: ${ADHYA_GATEWAY_KEY}
   clinical-db: ${ADHYA_CLINICAL_DB}
   ops-db: ${ADHYA_OPS_DB}
-  db-user: ${ADHYA_DB_USER}
-  db-password: ${ADHYA_DB_PASSWORD}
-  seed-file: ${ADHYA_DEMO_SEED_FILE}
+  clinical-db-user: ${ADHYA_CLINICAL_DB_USER:${ADHYA_DB_USER:}}
+  clinical-db-password: ${ADHYA_CLINICAL_DB_PASSWORD:${ADHYA_DB_PASSWORD:}}
+  ops-db-user: ${ADHYA_OPS_DB_USER:${ADHYA_DB_USER:}}
+  ops-db-password: ${ADHYA_OPS_DB_PASSWORD:${ADHYA_DB_PASSWORD:}}
+  seed-file: ${ADHYA_FIXTURE_FILE:}
+  events-topic: ${ADHYA_EVENTS_TOPIC:adhya.workspace.clinical.v1}

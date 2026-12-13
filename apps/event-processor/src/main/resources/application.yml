@@ -1,0 +1,19 @@
+server:
+  address: ${ADHYA_EVENT_PROCESSOR_ADDRESS:127.0.0.1}
+  port: ${ADHYA_EVENT_PROCESSOR_PORT:8084}
+  shutdown: graceful
+
+spring:
+  application:
+    name: adhya-event-processor
+  kafka:
+    bootstrap-servers: ${ADHYA_KAFKA:127.0.0.1:19092}
+    consumer:
+      group-id: ${ADHYA_EVENT_PROCESSOR_GROUP:adhya-event-processor}
+      auto-offset-reset: ${ADHYA_KAFKA_OFFSET_RESET:earliest}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus

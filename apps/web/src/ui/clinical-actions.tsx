@@ -3,9 +3,9 @@
 import { useState, type FormEvent } from "react";
 import { PlusIcon } from "@phosphor-icons/react";
 import { Drawer } from "./components";
-import { useDemo } from "./demo";
+import { useWorkspace } from "./workspace";
 
-const clock = "2026-11-04";
+import { careDate } from "./care-date";
 type Field = {
   name: string;
   label: string;
@@ -14,7 +14,7 @@ type Field = {
   value?: string;
   optional?: boolean;
 };
-const recordDate: Field = { name: "date", label: "Record date", type: "date", value: clock };
+const recordDate: Field = { name: "date", label: "Record date", type: "date" };
 const risk: Field = { name: "risk", label: "Review status", options: ["LOW", "MODERATE", "HIGH"] };
 const actions = {
   mother: {
@@ -23,7 +23,7 @@ const actions = {
       { name: "name", label: "Synthetic full name" },
       { name: "opd", label: "OPD number" },
       { name: "dob", label: "Date of birth", type: "date" },
-      { name: "phone", label: "Demo contact number", optional: true },
+      { name: "phone", label: "Contact number", optional: true },
       { name: "district", label: "District" },
       {
         name: "bloodGroup",
@@ -41,7 +41,7 @@ const actions = {
       { name: "gravida", label: "Gravida", type: "number", value: "1" },
       { name: "para", label: "Para", type: "number", value: "0" },
       risk,
-      { name: "riskFactors", label: "Demo risk factors", optional: true },
+      { name: "riskFactors", label: "Risk factors", optional: true },
     ],
   },
   observations: {
@@ -132,7 +132,7 @@ const actions = {
       { name: "name", label: "Synthetic medicine name" },
       { name: "dose", label: "Recorded dose" },
       { name: "frequency", label: "Recorded frequency" },
-      { name: "start", label: "Start", type: "date", value: clock },
+      { name: "start", label: "Start", type: "date" },
       { name: "end", label: "End", type: "date" },
     ],
   },
@@ -148,7 +148,7 @@ export function ClinicalAction({
   patientId?: string;
   pregnancyId?: string;
 }) {
-  const { mutate } = useDemo();
+  const { mutate } = useWorkspace();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -203,7 +203,7 @@ export function ClinicalAction({
       await mutate(path, "POST", body);
       setOpen(false);
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Could not save the demo record.");
+      setError(error instanceof Error ? error.message : "Could not save the record.");
     } finally {
       setBusy(false);
     }
@@ -224,7 +224,7 @@ export function ClinicalAction({
       {open && (
         <Drawer
           title={action.label}
-          description="Use only fictional values in this demo."
+          description="Review the details before saving to the clinical record."
           onClose={() => {
             if (!busy) setOpen(false);
           }}
@@ -245,7 +245,12 @@ export function ClinicalAction({
                   <input
                     name={field.name}
                     type={field.type ?? "text"}
-                    defaultValue={field.value}
+                    defaultValue={
+                      field.value ??
+                      (field.type === "date" && ["date", "start"].includes(field.name)
+                        ? careDate()
+                        : undefined)
+                    }
                     required={!field.optional}
                     {...(field.type === "number" && { step: "any", min: 0 })}
                   />

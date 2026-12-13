@@ -40,15 +40,38 @@ class ClinicalRecords {
     private record Command(UUID id, Record entry, ArrayNode resources, String actor, String actorId,
                            String role, String action, String hash, boolean event, String state, int attempts) {}
 
-    List<Record> list(String kind) {
+    List<Record> listVisible(String kind, Actor actor) {
+        if (kind.equals("clinics")) {
+            return clinical.db().sql("""
+                SELECT * FROM record_projection WHERE kind='clinics' AND (? OR payload->>'name'=?)
+                ORDER BY payload->>'name' LIMIT 500
+                """).params(actor.admin(), actor.clinic()).query(this::readRecord).list();
+        }
+        if (actor.mother()) {
+            return clinical.db().sql("""
+                SELECT * FROM record_projection WHERE kind=? AND patient_id=?
+                ORDER BY recorded_at DESC, id LIMIT 500
+                """).params(kind, actor.patientId()).query(this::readRecord).list();
+        }
+        if (!actor.provider() && !actor.midwife()) return List.of();
         return clinical.db().sql("""
-            SELECT * FROM record_projection WHERE kind = ? ORDER BY recorded_at, id LIMIT 500
-            """).param(kind).query(this::readRecord).list();
+            SELECT r.* FROM record_projection r
+            LEFT JOIN record_projection m ON m.kind='mothers' AND m.id=r.patient_id
+            LEFT JOIN record_projection c ON c.kind='children' AND c.id=r.child_id AND c.patient_id=''
+            WHERE r.kind=? AND (m.payload->>'clinic'=? OR c.payload->>'clinic'=?)
+            ORDER BY r.recorded_at DESC, r.id LIMIT 500
+            """).params(kind, actor.clinic(), actor.clinic()).query(this::readRecord).list();
     }
 
     Record find(String kind, String id) {
         return clinical.db().sql("SELECT * FROM record_projection WHERE kind = ? AND id = ?")
             .params(kind, id).query(this::readRecord).optional().orElse(null);
+    }
+
+    Record findByValue(String kind, String field, String value) {
+        return clinical.db().sql("""
+            SELECT * FROM record_projection WHERE kind=? AND payload->>? = ?
+            """).params(kind, field, value).query(this::readRecord).optional().orElse(null);
     }
 
     Record require(String kind, String id) {
@@ -113,6 +136,7 @@ class ClinicalRecords {
         String field = switch (entry.kind()) {
             case "children" -> "regNo";
             case "mothers" -> "opd";
+            case "clinics" -> "name";
             case "growth" -> "date";
             case "vaccines" -> "code";
             case "visits" -> "n";

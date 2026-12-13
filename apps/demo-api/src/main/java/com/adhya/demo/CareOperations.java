@@ -4,7 +4,6 @@ import com.adhya.demo.ActorContext.Actor;
 import com.adhya.demo.DemoConfig.Store;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.sql.Date;
-import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -122,8 +121,9 @@ class CareOperations {
                 INSERT INTO alert(id,patient_id,severity,title,detail,date)
                 VALUES(?,?,'WARNING',?,?,?) ON CONFLICT DO NOTHING
                 """).params(id.toString(),record.mother(), missed ? "Missed appointment" : "Observation marked for review",
-                    "The synthetic record was flagged for a care-team review.",
-                    Date.valueOf(record.data().path("date").asText(LocalDate.of(2026,11,4).toString()))).update();
+                    "The record was flagged for care-team review.",
+                    Date.valueOf(record.data().path("date").asText(
+                        java.time.OffsetDateTime.parse(event.path("occurredAt").asText()).toLocalDate().toString()))).update();
         });
     }
 

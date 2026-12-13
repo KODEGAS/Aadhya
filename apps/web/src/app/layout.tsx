@@ -5,7 +5,6 @@ import "@fontsource/instrument-serif/400-italic.css";
 import "@fontsource-variable/noto-sans-sinhala";
 import "@fontsource-variable/noto-sans-tamil";
 import "./adhya.css";
-import { DemoProvider } from "@/ui/demo";
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env["NEXT_PUBLIC_SITE_URL"] || "http://localhost:3000"),
@@ -32,9 +31,7 @@ export const metadata: Metadata = {
 export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body>
-        <DemoProvider>{children}</DemoProvider>
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

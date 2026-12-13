@@ -28,6 +28,7 @@ management:
         include: health,prometheus
 
 adhya:
+  fhir-url: ${ADHYA_FHIR_URL:http://127.0.0.1:9090/fhir/r4}
   internal-service-key: ${ADHYA_INTERNAL_SERVICE_KEY:}
   events-topic: ${ADHYA_EVENTS_TOPIC:adhya.workspace.clinical.v1}
   iam-url: ${ADHYA_IAM_URL:http://127.0.0.1:8081}

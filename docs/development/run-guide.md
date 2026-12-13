@@ -65,10 +65,11 @@ To prevent F01 from absorbing responsibilities belonging to later deliverables, 
 * **F01 Foundation Baseline (Default / Active Scope):**
   * PostgreSQL Clinical Database (`adhya-postgres` storing the `adhya` application database).
   * This is the only service started by default when invoking `docker compose up -d` without a profile.
-* **F12 Interoperability Layer (Preview Profile `fhir`):**
-  * HAPI FHIR JPA Server (`adhya-hapi-fhir`) persisting to an **isolated database** (`adhya_fhir`).
-  * WSO2 Micro Integrator (`adhya-wso2-fhir`) for FHIR mediation.
-  * *Formal implementation, validation, and profile compliance belong to F12.*
+* **F12 Interoperability Layer (local profile in `infra/fhir/compose.yaml`):**
+  * WSO2 FHIR Server v2.2.0 (`fhir-server`) persists FHIR R4 resources to its **dedicated PostgreSQL database** (`adhya_fhir`).
+  * The server binds to loopback for local development; its PostgreSQL service has no host port.
+  * WSO2 Micro Integrator is not part of the initial persistence path. HAPI FHIR may be used as a client library by Java services.
+  * *Formal profile validation and production gateway configuration belong to F12.*
 * **F13 Event Processing & Alerts (Preview Profile `siddhi`):**
   * Siddhi Stream Processor (`adhya-siddhi`) for in-memory CEP rule prototyping.
   * *Broker integration, persistent event streaming, and validated alert handlers belong to F13.*
@@ -88,16 +89,13 @@ To prevent F01 from absorbing responsibilities belonging to later deliverables, 
 | **Siddhi Stream Processor** | `adhya-siddhi` | `siddhiio/siddhi-runner-alpine:5.1.2` | `8006, 9091` | F13 Event Processing | `siddhi` |
 | **WSO2 API Manager** | `adhya-wso2-apim` | `wso2/wso2am:4.3.0` | `9443, 8243, 8280` | F14 API Gateway | `wso2` |
 | **WSO2 Identity Server** | `adhya-wso2-is` | `wso2/wso2is:7.0.0` | `9444` | F14 IAM & RBAC | `wso2` |
-| **WSO2 FHIR (MI)** | `adhya-wso2-fhir` | `wso2/wso2mi:4.3.0` | `8290, 8253, 9164` | F12 Interoperability | `fhir` |
-| **HAPI FHIR Server** | `adhya-hapi-fhir` | `hapiproject/hapi:v7.4.0` | `8080` | F12 Interoperability | `fhir` |
+| **WSO2 FHIR Server** | `fhir-server` | `ghcr.io/wso2/fhir-server:v2.2.0` | `127.0.0.1:9090` | F12 Interoperability | `infra/fhir/compose.yaml` |
+| **FHIR PostgreSQL** | `postgres` | `postgres:16-alpine` | private Compose network | F12 Interoperability | `infra/fhir/compose.yaml` |
 | **OpenChoreo Router** | `adhya-openchoreo-router` | `wso2/choreo-connect-router:1.2.0` | `9095` | F17 Platform Routing | `openchoreo` |
 
 ### 4.3 Database Persistence Separation
 
-To prevent coupling between application clinical migrations and FHIR JPA persistence:
-* The application stores its clinical models in the primary `adhya` database owned by user `adhya`.
-* HAPI FHIR connects exclusively to a dedicated `adhya_fhir` database owned by user `adhya_fhir`.
-* On initial container boot, `docker/postgres/init-fhir-db.sh` runs automatically to provision the separate `adhya_fhir` database and user credentials.
+The primary application database and FHIR store have separate ownership and migrations. WSO2 FHIR Server uses the dedicated `adhya_fhir` database in its own Compose profile and volume. It does not share the maternal service database. Local connection values are read from `.env`; do not commit real credentials.
 
 ---
 
@@ -127,7 +125,7 @@ make siddhi-down
 make wso2-up
 make wso2-down
 
-# 3. FHIR Services (F12 Preview - WSO2 MI + HAPI FHIR JPA on dedicated adhya_fhir DB)
+# 3. WSO2 FHIR Server (F12 Preview - dedicated adhya_fhir PostgreSQL)
 make fhir-up
 make fhir-down
 
@@ -165,9 +163,8 @@ make compose-config
 
 * **Port conflicts:**
   Adjust any conflicting port in `.env` (e.g. `POSTGRES_PORT=5433`, `FHIR_SERVER_PORT=8081`).
-* **FHIR Database initialization:**
-  If Postgres was previously initialized before the dedicated `adhya_fhir` database script was added, run:
-  `docker compose exec postgres psql -U adhya -d adhya -c "CREATE USER adhya_fhir WITH PASSWORD 'change-me'; CREATE DATABASE adhya_fhir OWNER adhya_fhir;"`
+* **FHIR database initialization:**
+  Confirm `FHIR_DB_PASSWORD` is set in `.env`, then inspect the profile with `docker compose --env-file .env -f infra/fhir/compose.yaml logs -f`. The local server creates its schema on first start; this setting is for development only.
 * **WSO2 evaluation storage:**
   WSO2 APIM and IS in this preview environment use embedded storage. Do not persist production credentials or state; formal shared external database schemas are provisioned under F14.
 * **Memory considerations:**

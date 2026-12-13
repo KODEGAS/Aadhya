@@ -1,0 +1,227 @@
+openapi: 3.1.0
+info:
+  title: Adhya Maternal Clinical API
+  version: 1.0.0
+  description: Initial clinic-scoped mother Patient registration and retrieval API.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+paths:
+  /mothers:
+    post:
+      operationId: registerMother
+      summary: Register a mother in a clinic
+      description: >-
+        Requires an IAM-issued bearer token with an approved clinical role and
+        clinic assignment. The service generates OPD and creates a canonical
+        FHIR R4 Patient in WSO2 FHIR Server.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Caller-generated key reused for retries of this registration request.
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MotherRegistrationRequest'
+      responses:
+        '201':
+          description: Mother registered; response contains the canonical FHIR Patient.
+          headers:
+            Location:
+              description: Canonical Patient read URL returned by the service.
+              schema:
+                type: string
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/Patient'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: OPD identifier or idempotency key conflicts with an existing registration.
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+        '422':
+          description: Input or FHIR resource validation failed.
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+        '502':
+          description: FHIR server returned an invalid or unavailable downstream response.
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+  /mothers/{fhirPatientId}:
+    get:
+      operationId: readMother
+      summary: Retrieve a mother profile
+      description: >-
+        Requires an IAM-issued bearer token with an approved clinical role and
+        clinic assignment matching the Patient.managingOrganization.
+      parameters:
+        - name: fhirPatientId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9.-]{1,64}$'
+      responses:
+        '200':
+          description: Canonical FHIR R4 Patient.
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/Patient'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Patient does not exist.
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+        '502':
+          description: FHIR server returned an invalid or unavailable downstream response.
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    BadRequest:
+      description: Invalid request.
+      content:
+        application/fhir+json:
+          schema:
+            $ref: '#/components/schemas/OperationOutcome'
+    Unauthorized:
+      description: Missing or invalid IAM token.
+      content:
+        application/fhir+json:
+          schema:
+            $ref: '#/components/schemas/OperationOutcome'
+    Forbidden:
+      description: Caller is not authorized for this clinic or Patient.
+      content:
+        application/fhir+json:
+          schema:
+            $ref: '#/components/schemas/OperationOutcome'
+  schemas:
+    MotherRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required: [clinicId, familyName, givenNames]
+      properties:
+        clinicId:
+          type: string
+          description: Logical ID of a pre-provisioned FHIR Organization.
+          minLength: 1
+          maxLength: 64
+        familyName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        givenNames:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+            maxLength: 120
+        birthDate:
+          type: string
+          format: date
+        gender:
+          type: string
+          enum: [male, female, other, unknown]
+        phone:
+          type: string
+          maxLength: 32
+    Patient:
+      type: object
+      required: [resourceType, id, identifier]
+      properties:
+        resourceType:
+          const: Patient
+        id:
+          type: string
+        identifier:
+          type: array
+          items:
+            type: object
+            properties:
+              system:
+                type: string
+                format: uri
+              value:
+                type: string
+        active:
+          type: boolean
+        name:
+          type: array
+          items:
+            type: object
+            properties:
+              family:
+                type: string
+              given:
+                type: array
+                items:
+                  type: string
+        birthDate:
+          type: string
+          format: date
+        gender:
+          type: string
+          enum: [male, female, other, unknown]
+        telecom:
+          type: array
+          items:
+            type: object
+        managingOrganization:
+          type: object
+          properties:
+            reference:
+              type: string
+      additionalProperties: true
+    OperationOutcome:
+      type: object
+      required: [resourceType, issue]
+      properties:
+        resourceType:
+          const: OperationOutcome
+        issue:
+          type: array
+          items:
+            type: object
+            properties:
+              severity:
+                type: string
+              code:
+                type: string
+              diagnostics:
+                type: string
+      additionalProperties: true

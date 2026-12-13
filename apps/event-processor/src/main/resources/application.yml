@@ -11,6 +11,21 @@ spring:
     consumer:
       group-id: ${ADHYA_EVENT_PROCESSOR_GROUP:adhya-event-processor}
       auto-offset-reset: ${ADHYA_KAFKA_OFFSET_RESET:earliest}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+  datasource:
+    url: ${ADHYA_EVENT_DB:jdbc:postgresql://127.0.0.1:55432/adhya_events}
+    username: ${ADHYA_EVENT_DB_USER:adhya_events}
+    password: ${ADHYA_EVENT_DB_PASSWORD:}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+adhya:
+  events-topic: ${ADHYA_EVENTS_TOPIC:adhya.workspace.clinical.v1}
+  incidents-topic: ${ADHYA_INCIDENTS_TOPIC:adhya.incidents.v1}
 
 management:
   endpoints:

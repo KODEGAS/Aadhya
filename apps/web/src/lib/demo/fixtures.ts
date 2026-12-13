@@ -64,6 +64,9 @@ export interface Medication {
   start: string;
   end: string;
   collected: boolean;
+  fhirRequestId?: string;
+  collectionId?: string;
+  collectionStatus?: string;
 }
 
 export interface Child {

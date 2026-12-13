@@ -26,6 +26,12 @@ import type {
   User,
 } from "@/lib/demo/fixtures";
 import type { Identity } from "@/app/session";
+import {
+  payloadObject,
+  type CareAppointmentRecord,
+  type MedicationCollectionRecord,
+  type MedicationRequestRecord,
+} from "@/lib/api/types";
 
 type ClinicalData = {
   mothers: Mother[];
@@ -37,24 +43,13 @@ type ClinicalData = {
   deliveries: Delivery[];
   postpartumVisits: PostpartumVisit[];
   medications: Medication[];
+  medicationCollections: MedicationCollectionRecord[];
   clinics: Clinic[];
   weightTrend: { week: number; weight: number }[];
   registrationsByMonth: { month: string; count: number }[];
 };
 type Workspace = { clinical: ClinicalData; chdr: DB; alerts: Alert[]; audit: AuditEntry[] };
 type Snapshot = Workspace & { users: User[] };
-type CareAppointment = {
-  id: string;
-  fhir_patient_id?: string;
-  patientId?: string;
-  starts_at?: string;
-  date?: string;
-  time?: string;
-  reason?: string | null;
-  type?: string;
-  status: string;
-  clinic: string;
-};
 export type WorkspaceHealth = {
   api: string;
   iam: string;
@@ -77,6 +72,7 @@ const initial: Snapshot = {
     deliveries: [],
     postpartumVisits: [],
     medications: [],
+    medicationCollections: [],
     clinics: [],
     weightTrend: [],
     registrationsByMonth: [],
@@ -169,12 +165,27 @@ export function WorkspaceProvider({
   const refresh = useCallback(async () => {
     const version = ++sequence.current;
     try {
-      const [workspace, alerts, accounts, identityAudit, careAppointments] = await Promise.all([
+      const patientId = identity.patientId;
+      const [
+        workspace,
+        alerts,
+        accounts,
+        identityAudit,
+        careAppointments,
+        medicationRequests,
+        medicationCollections,
+      ] = await Promise.all([
         api<Workspace>("/portal/summary"),
         api<Alert[]>("/alerts"),
         role === "ADMIN" ? api<User[]>("/admin/users") : Promise.resolve([]),
         role === "ADMIN" ? api<AuditEntry[]>("/admin/iam-audit") : Promise.resolve([]),
-        api<CareAppointment[]>("/appointments"),
+        api<CareAppointmentRecord[]>("/appointments"),
+        patientId
+          ? api<MedicationRequestRecord[]>(
+              `/patients/${encodeURIComponent(patientId)}/medication-requests`,
+            ).catch(() => [])
+          : Promise.resolve([] as MedicationRequestRecord[]),
+        api<MedicationCollectionRecord[]>("/medication-collections").catch(() => []),
       ]);
       if (version !== sequence.current) return;
       const audit = [...workspace.audit, ...identityAudit].sort(
@@ -187,7 +198,7 @@ export function WorkspaceProvider({
         date: (item.starts_at ?? item.date ?? "").slice(0, 10),
         time: item.time ?? (item.starts_at ?? "").slice(11, 16),
         type: item.reason || item.type || "Clinic appointment",
-        clinic: item.clinic,
+        clinic: item.clinic ?? "Care clinic",
         provider: "Care team",
         status:
           item.status === "COMPLETED"
@@ -198,9 +209,37 @@ export function WorkspaceProvider({
                 ? "MISSED"
                 : "SCHEDULED",
       }));
+      const migratedMedications: Medication[] = medicationRequests.map((item) => {
+        const payload = payloadObject(item.payload);
+        const collection = medicationCollections.find(
+          (entry) => entry.medication_request_fhir_id === item.fhir_resource_id,
+        );
+        return {
+          id: item.id,
+          patientId: item.subject_fhir_id,
+          name: String(payload["medication"] ?? "Medication"),
+          dose: String(payload["dosage"] ?? "As directed"),
+          frequency: String(payload["frequency"] ?? "As directed"),
+          start: String(payload["start"] ?? new Date().toISOString().slice(0, 10)),
+          end: String(payload["end"] ?? new Date().toISOString().slice(0, 10)),
+          collected: collection?.status === "COLLECTED",
+          fhirRequestId: item.fhir_resource_id,
+          ...(collection?.id ? { collectionId: collection.id } : {}),
+          ...(collection?.status ? { collectionStatus: collection.status } : {}),
+        };
+      });
       setData({
         ...workspace,
-        clinical: { ...workspace.clinical, appointments: migratedAppointments },
+        clinical: {
+          ...workspace.clinical,
+          appointments: migratedAppointments.length
+            ? migratedAppointments
+            : workspace.clinical.appointments,
+          medications: migratedMedications.length
+            ? migratedMedications
+            : workspace.clinical.medications,
+          medicationCollections,
+        },
         alerts,
         audit,
         users: accounts,
@@ -217,7 +256,7 @@ export function WorkspaceProvider({
     } finally {
       if (version === sequence.current) setBusy(false);
     }
-  }, [role]);
+  }, [identity, role]);
 
   const mutate: WorkspaceContext["mutate"] = async <T,>(
     path: string,

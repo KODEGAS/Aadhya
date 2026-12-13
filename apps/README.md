@@ -1,12 +1,13 @@
 # Applications
 
-Each child directory is one independently buildable/deployable application. It owns its runtime configuration, tests, and persistence migrations. Use documented HTTP/event contracts for communication; do not share database tables.
+The root `compose.yaml` builds and runs the local applications and their private dependencies. Each service owns its runtime configuration, tests, and migrations; communicate through documented HTTP/event contracts rather than shared database tables.
 
-- `web/`: existing frontend.
-- `iam/`: identity and access management; see PR #50 (`security/F14-custom-iam-spring-boot`).
-- `maternal-clinical/`: planned maternal clinical service and FHIR adapter.
-- `care-ops/`: planned child health records and non-clinical workflows.
-- `event-processor/`: planned event rules and derived alerts.
-- `growth-ml/`: planned growth analysis service.
+- `web/`: Next.js frontend and same-origin API gateway.
+- `iam/`: identity and access management.
+- `demo-api/`: compatibility backend for routes not yet served by extracted services.
+- `maternal-clinical/`: maternal clinical API and FHIR adapter.
+- `care-ops/`: care-operations workflows.
+- `event-processor/`: event processing.
+- `growth-ml/`: optional advisory growth analysis, enabled with the `advisory` Compose profile.
 
-The planned service directories are documentation placeholders, not implemented services. See [repository structure](../docs/architecture/repository-structure.md).
+The Compose setup is a local integration topology and does not by itself establish production readiness or supersede accepted architecture decisions. See the [run guide](../docs/development/run-guide.md), [architecture decisions](../docs/architecture/ADR/README.md), and [repository structure](../docs/architecture/repository-structure.md).

@@ -4,7 +4,10 @@ ADRs record important decisions that affect Adhya's architecture and are intende
 
 ## Index
 
+- [ADR-0001: Integrated Synthetic Demo](ADR-0001-integrated-synthetic-demo.md)
+- [ADR-0002: Current Implementation Baseline](ADR-0002-current-implementation-baseline.md)
 - [ADR-0002: WSO2 FHIR Server for Canonical Clinical Records](ADR-0002-wso2-fhir-server.md)
+- [ADR-0003: Local Microservice Compose Stack](ADR-0003-local-microservice-compose-stack.md)
 
 ## Naming
 Use sequential names:

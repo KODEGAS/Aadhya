@@ -1,171 +1,96 @@
-# Execution & Run Guide for Aadhya (Docker Compose)
+# Local Docker Compose run guide
 
-This guide provides instructions for setting up, running, testing, and validating the Aadhya platform locally using **Docker Compose** profiles.
+The root `compose.yaml` builds and runs the local Adhya workspace. It uses synthetic data only. The Compose topology is a local integration setup for the active service extraction; it does not by itself change the accepted architecture baseline or make these services production-ready.
 
----
+## Prerequisites
 
-## 1. Prerequisites
+- Docker Engine with Docker Compose v2 (Docker Desktop on macOS/Windows)
+- At least 8 GB of memory available to Docker is recommended
+- `make` is optional
 
-Ensure the following tools are installed on your workstation:
+## Configure credentials
 
-| Tool | Minimum Version | Purpose |
-|---|---|---|
-| **Git** | 2.38+ | Source control |
-| **Docker Engine & Docker Compose** | 24.0+ (Compose v2) | Container runtime and local service orchestration |
-| **Make** | 3.81+ | Automated command execution via Makefile |
-
----
-
-## 2. Developer Identity & Git Setup
-
-Before committing or pushing to the repository, ensure your Git configuration complies with the project's identity and signing requirements:
+From the repository root:
 
 ```bash
-# Configure local repository identity with your email and username
-git config user.name "your-username"
-git config user.email "your-email@example.com"
-
-# Verify configuration
-git config user.name
-git config user.email
-```
-
-> [!IMPORTANT]
-> **Commit Sign-Off Required:**
-> All git commits must be signed off with `-s` (`--signoff`).
-> Every commit message will include:
-> `Signed-off-by: your-username <your-email>`
-
----
-
-## 3. Environment Configuration
-
-The repository uses placeholder configuration templates. Real credentials must never be committed.
-
-```bash
-# Copy example environment configuration
 cp .env.example .env
-
-# Review local variables if needed
-cat .env
 ```
 
-Ensure `.env` remains uncommitted (verified by `.gitignore` and CI checks).
+Replace every `replace-with-...` value in `.env` with a unique random value. Use URL-safe secrets; for example, `openssl rand -hex 32` generates a 64-character hexadecimal value. Keep `.env` private and never commit it. The bootstrap email and password create the initial local administrator account.
 
----
-
-## 4. Platform Services & Docker Compose Profiles
-
-The compose stack establishes the **F01 Foundation Baseline** and provides modular profile blueprints for downstream feature milestones.
-
-### 4.1 Feature Scope Alignment
-
-To prevent F01 from absorbing responsibilities belonging to later deliverables, understand the boundaries:
-
-* **F01 Foundation Baseline (Default / Active Scope):**
-  * PostgreSQL Clinical Database (`adhya-postgres` storing the `adhya` application database).
-  * This is the only service started by default when invoking `docker compose up -d` without a profile.
-* **F12 Interoperability Layer (local profile in `infra/fhir/compose.yaml`):**
-  * WSO2 FHIR Server v2.2.0 (`fhir-server`) persists FHIR R4 resources to its **dedicated PostgreSQL database** (`adhya_fhir`).
-  * The server binds to loopback for local development; its PostgreSQL service has no host port.
-  * WSO2 Micro Integrator is not part of the initial persistence path. HAPI FHIR may be used as a client library by Java services.
-  * *Formal profile validation and production gateway configuration belong to F12.*
-* **F13 Event Processing & Alerts (Preview Profile `siddhi`):**
-  * Siddhi Stream Processor (`adhya-siddhi`) for in-memory CEP rule prototyping.
-  * *Broker integration, persistent event streaming, and validated alert handlers belong to F13.*
-* **F14 API Gateway & IAM (Preview Profile `wso2`):**
-  * WSO2 API Manager (`adhya-wso2-apim`) & WSO2 Identity Server (`adhya-wso2-is`).
-  * In this local preview, WSO2 services run in evaluation mode using self-contained embedded storage.
-  * *Shared clustered PostgreSQL userstores, OAuth2 policy enforcement, and gateway routing belong to F14.*
-* **F17 Platform Ingress & Deployment (Preview Profile `openchoreo`):**
-  * OpenChoreo / Choreo Connect Router (`adhya-openchoreo-router`) stateless Envoy gateway.
-  * *Kubernetes deployment manifests, routing ingress, and platform observability belong to F17.*
-
-### 4.2 Service Inventory
-
-| Service | Container | Image Version | Ports | Feature Mapping | Profile |
-|---|---|---|---|---|---|
-| **PostgreSQL (Clinical DB)** | `adhya-postgres` | `postgres:16-alpine` | `5432` | **F01 Foundation Baseline** | *(default)* |
-| **Siddhi Stream Processor** | `adhya-siddhi` | `siddhiio/siddhi-runner-alpine:5.1.2` | `8006, 9091` | F13 Event Processing | `siddhi` |
-| **WSO2 API Manager** | `adhya-wso2-apim` | `wso2/wso2am:4.3.0` | `9443, 8243, 8280` | F14 API Gateway | `wso2` |
-| **WSO2 Identity Server** | `adhya-wso2-is` | `wso2/wso2is:7.0.0` | `9444` | F14 IAM & RBAC | `wso2` |
-| **WSO2 FHIR Server** | `fhir-server` | `ghcr.io/wso2/fhir-server:v2.2.0` | `127.0.0.1:9090` | F12 Interoperability | `infra/fhir/compose.yaml` |
-| **FHIR PostgreSQL** | `postgres` | `postgres:16-alpine` | private Compose network | F12 Interoperability | `infra/fhir/compose.yaml` |
-| **OpenChoreo Router** | `adhya-openchoreo-router` | `wso2/choreo-connect-router:1.2.0` | `9095` | F17 Platform Routing | `openchoreo` |
-
-### 4.3 Database Persistence Separation
-
-The primary application database and FHIR store have separate ownership and migrations. WSO2 FHIR Server uses the dedicated `adhya_fhir` database in its own Compose profile and volume. It does not share the maternal service database. Local connection values are read from `.env`; do not commit real credentials.
-
----
-
-## 5. Running Services via Makefile
+## Start the complete workspace
 
 ```bash
-# View all available Makefile commands with feature alignments
-make help
+docker compose up --build -d
+docker compose ps
 ```
 
-### Core Database (F01 Foundation Baseline)
+Or use `make run` to build and start the same stack. Open `http://localhost:3000/login` (or the configured `WEB_PORT`) and sign in with `ADHYA_BOOTSTRAP_EMAIL` and `ADHYA_BOOTSTRAP_PASSWORD` from `.env`.
+
+The default stack includes:
+
+| Service | Purpose |
+|---|---|
+| `web` | Next.js app and same-origin API gateway; the only published default port |
+| `iam` | Identity and access management |
+| `demo-api` | Compatibility backend for routes not yet moved to extracted services |
+| `maternal-clinical` | Maternal clinical API and FHIR adapter |
+| `care-ops` | Care-operations workflows |
+| `event-processor` | Event processing |
+| `postgres` | Separate application databases and roles, initialized on first start |
+| `fhir-postgres`, `fhir-server` | Private FHIR R4 persistence and server |
+| `kafka` | Private event broker |
+
+Backend, database, broker, and FHIR ports are private to the Compose networks. Only the web app is published on loopback. `demo-api` remains enabled as a compatibility fallback; the gateway routes configured clinical and care-operations paths to their extracted services.
+
+Growth analysis is an optional advisory component and is not included in the default workspace:
+
 ```bash
-make db-up       # Start Postgres adhya database (background)
-make db-ps       # Check health status
-make db-logs     # Follow logs
-make db-shell    # Interactive psql shell for adhya clinical DB
-make db-down     # Stop Postgres
+docker compose --profile advisory up --build -d
 ```
 
-### Starting Feature Preview Profiles
+## Use CI-published GHCR images
+
+Pull requests build all service images without publishing them. Pushes to branches publish branch and `sha-...` tags; the default branch also publishes `latest`, and `v*` tags publish version tags. Images target both `linux/amd64` and `linux/arm64`. GHCR packages are private by default.
+
+After authenticating to GHCR with an account that can read the packages, select a published tag and start without rebuilding:
+
 ```bash
-# 1. Siddhi Stream Processing (F13 Preview - CEP & Rule Evaluation)
-make siddhi-up
-make siddhi-down
-
-# 2. WSO2 API Manager + Identity Server (F14 Preview - Gateway & IAM with embedded storage)
-make wso2-up
-make wso2-down
-
-# 3. WSO2 FHIR Server (F12 Preview - dedicated adhya_fhir PostgreSQL)
-make fhir-up
-make fhir-down
-
-# 4. OpenChoreo (F17 Preview - Choreo Connect Router)
-make openchoreo-up
-make openchoreo-down
-
-# 5. Full Platform Preview (All services)
-make platform-up
-make platform-down
-### Go Clinical Backend Service
-```bash
-make test        # Run Go unit and integration test suite
-make build       # Compile server binary into bin/server
-make run         # Run Go clinical backend service on port 8080 (http://localhost:8080)
+docker login ghcr.io
+ADHYA_IMAGE_TAG=latest docker compose pull
+ADHYA_IMAGE_TAG=latest docker compose up -d --no-build
 ```
 
----
+The local default remains `ADHYA_IMAGE_TAG=local`, which builds from the checked-out source with `docker compose up --build -d`.
 
-## 6. Validation, Linters & Quality Gates
-
-Run the local quality checks before opening a pull request:
+## Useful commands
 
 ```bash
-# 1. Validate repository structure, prohibited files & markdown linting
-make validate
-
-# 2. Validate Docker Compose service definitions
-make compose-config
+docker compose logs -f --tail=100  # Follow service logs
+docker compose ps                  # Check service health
+docker compose down                # Stop containers; preserve volumes
+docker compose down -v             # Remove containers and local data volumes
 ```
 
----
+Equivalent Make targets are listed by `make help`. Use `make compose-config` to validate the Compose file after `.env` is configured.
 
-## 7. Troubleshooting
+## Reset local data
 
-* **Port conflicts:**
-  Adjust any conflicting port in `.env` (e.g. `POSTGRES_PORT=5433`, `FHIR_SERVER_PORT=8081`).
-* **FHIR database initialization:**
-  Confirm `FHIR_DB_PASSWORD` is set in `.env`, then inspect the profile with `docker compose --env-file .env -f infra/fhir/compose.yaml logs -f`. The local server creates its schema on first start; this setting is for development only.
-* **WSO2 evaluation storage:**
-  WSO2 APIM and IS in this preview environment use embedded storage. Do not persist production credentials or state; formal shared external database schemas are provisioned under F14.
-* **Memory considerations:**
-  WSO2 APIM and IS require at least 2GB RAM allocated to Docker. When developing features focused strictly on the core clinical database or services, use `make db-up` to conserve memory.
+The first PostgreSQL container start creates separate service databases and roles. Initialization scripts only run when the data volume is empty. To reinitialize this local synthetic environment, stop the stack and remove its volumes:
+
+```bash
+docker compose down -v
+docker compose up --build -d
+```
+
+This permanently removes the local Compose database and Kafka data. Do not use `-v` if you need to preserve local records.
+
+## Troubleshooting
+
+- **Missing Compose variables:** Ensure `.env` exists and all required password/key values are set. Keep the `.env.example` template as placeholders.
+- **Port 3000 is already in use:** Set `WEB_PORT` in `.env` to an available local port, then restart the stack.
+- **Services are still starting:** Run `docker compose ps` and `docker compose logs <service>`; dependent APIs wait for healthy PostgreSQL, Kafka, FHIR, and IAM services.
+- **Database credentials or schema changed:** Existing volumes retain their initialized roles and databases. Recreate volumes only if it is safe to discard local data.
+- **Container build fails:** Review the build output for the failing application. Java services use JDK/JRE 21 in their images; the web image uses Node.js 22.
+
+All local records must be synthetic. This stack is for development and integration testing, not production deployment or real patient data.

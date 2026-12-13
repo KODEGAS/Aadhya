@@ -1803,98 +1803,45 @@ Evaluate:
 
 ---
 
-# 🚀 Getting Started
+# 🚀 Run the Local Workspace
 
-## Prerequisites
-
-Recommended development environment:
-
-```text
-Go
-Node.js
-npm / pnpm
-Docker
-Docker Compose
-PostgreSQL
-Kubernetes
-kubectl
-Git
-```
-
-Optional platform tooling:
-
-```text
-WSO2 API Manager
-Siddhi
-OpenChoreo
-Prometheus
-Grafana
-OpenTelemetry
-```
-
----
-
-# ⚙️ Local Development
-
-Clone the repository:
+The local integration stack requires Docker Engine with Docker Compose v2. It builds and starts the web app and backend services from the repository.
 
 ```bash
 git clone <repository-url>
 cd adhya
+cp .env.example .env
 ```
 
-Start infrastructure:
+Replace the `replace-with-...` entries in `.env` with unique random URL-safe credentials. Keep `.env` private and never commit it. Then start the workspace:
 
 ```bash
-docker compose up -d
-```
-
-Check running services:
-
-```bash
+docker compose up --build -d
 docker compose ps
 ```
 
-Run backend services:
+Open [http://localhost:3000/login](http://localhost:3000/login) and use the bootstrap email and password configured by `ADHYA_BOOTSTRAP_EMAIL` and `ADHYA_BOOTSTRAP_PASSWORD`. If port 3000 is occupied, set `WEB_PORT` in `.env` to an available port. Only the web app is published on loopback; backend APIs, PostgreSQL, Kafka, and FHIR are private to the Compose networks.
+
+`demo-api` remains in the stack as a compatibility fallback while selected routes are served by the extracted maternal-clinical and care-ops services. Growth analysis is optional and advisory:
 
 ```bash
-make dev
+docker compose --profile advisory up --build -d
 ```
 
-Run the frontend:
+To follow logs or stop the services:
 
 ```bash
-cd apps/web
-npm install
-npm run dev
+docker compose logs -f --tail=100
+docker compose down
 ```
 
-The exact commands may change as implementation progresses.
+`docker compose down` preserves local volumes. `docker compose down -v` removes the local database and Kafka data. See the [local run guide](docs/development/run-guide.md) for credentials, health checks, troubleshooting, and Make targets. Use synthetic healthcare data only.
 
----
+## Container services
 
-# 🐳 Container Architecture
+The local Compose integration stack builds the Next.js web app, IAM, demo compatibility API, maternal clinical API, care-operations API, and event processor. PostgreSQL, WSO2 FHIR R4 with its dedicated PostgreSQL database, and Kafka are included as private dependencies. The optional `growth-ml` service is isolated behind the `advisory` profile.
 
-Each independently deployable component can have its own container image.
-
-Example:
-
-```text
-adhya/frontend
-adhya/registration
-adhya/maternal
-adhya/child
-adhya/fhir
-adhya/appointment
-adhya/medication
-adhya/vaccination
-adhya/observation
-adhya/alert
-adhya/notification
-adhya/llm-gateway
-```
-
----
+CI validates the Compose configuration and builds the service images for `linux/amd64` and `linux/arm64`. Successful branch and version-tag pushes publish images to GHCR; see the [run guide](docs/development/run-guide.md) for image tags and usage.
 
 # ☸️ Kubernetes Deployment
 

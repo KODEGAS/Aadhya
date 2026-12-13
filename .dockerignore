@@ -1,0 +1,14 @@
+.git
+.gitignore
+.env
+.env.*
+.adhya-demo
+**/node_modules
+**/.next
+**/target
+**/__pycache__
+**/.pytest_cache
+**/.venv
+**/coverage
+**/dist
+**/build

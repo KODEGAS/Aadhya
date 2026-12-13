@@ -129,7 +129,7 @@ a competing clinical database.
 - Define request IDs, correlation IDs, idempotency keys, error format, pagination,
   and authorization claims for every service.
 
-### Exit criteria
+### Phase 0 exit criteria
 
 - Each route has an owning service.
 - Each database table has an owning service.
@@ -164,7 +164,7 @@ authenticate -> authorize patient/clinic scope -> validate input
 -> persist projection/outbox -> publish after durable commit
 ```
 
-### Exit criteria
+### Phase 1 exit criteria
 
 - Clinical endpoints pass unit, API, FHIR adapter, and negative authorization tests.
 - Delivery creates exactly one linked child Patient for an idempotent command.
@@ -191,7 +191,7 @@ or delivery facts into its own authoritative tables.
 The existing operations tables become service-owned migrations. `processed_event`
 must enforce idempotent consumption using the event ID and schema version.
 
-### Exit criteria
+### Phase 2 exit criteria
 
 - Care Operations can rebuild projections from a clean database and replayed events.
 - Wrong-clinic, wrong-patient, wrong-role, and unauthenticated requests are denied.
@@ -214,7 +214,7 @@ approved rule engine integration; it must not be added as a second competing eve
 processor. Any clinical threshold must identify its approved clinical or local-policy
 source. Demo rules must be labelled as demo rules.
 
-### Exit criteria
+### Phase 3 exit criteria
 
 - A duplicate event does not create duplicate alerts.
 - Ordering and partition-key assumptions are tested.
@@ -231,7 +231,7 @@ source. Demo rules must be labelled as demo rules.
 - Switch portal workflows incrementally: clinical first, then care operations,
   then admin/audit views.
 
-### Exit criteria
+### Phase 4 exit criteria
 
 - All protected workflows use the extracted services.
 - The frontend has no fixture-only path for the migrated workflows.
@@ -247,7 +247,7 @@ Implement `apps/growth-ml` only after the clinical/event contracts are stable.
 - Store predictions as non-authoritative outputs.
 - Never write diagnoses, prescriptions, or clinical facts directly.
 
-### Exit criteria
+### Phase 5 exit criteria
 
 - Reproducible evaluation and limitations are documented.
 - Cross-patient context isolation and authorization tests pass.

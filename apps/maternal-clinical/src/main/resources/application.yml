@@ -6,6 +6,13 @@ server:
 spring:
   application:
     name: adhya-maternal-clinical
+  datasource:
+    url: ${ADHYA_CLINICAL_DB:jdbc:postgresql://127.0.0.1:55432/adhya_clinical}
+    username: ${ADHYA_CLINICAL_DB_USER:adhya_clinical}
+    password: ${ADHYA_CLINICAL_DB_PASSWORD:}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
 
 management:
   endpoints:
@@ -15,3 +22,5 @@ management:
 
 adhya:
   fhir-url: ${ADHYA_FHIR_URL:http://127.0.0.1:9090/fhir/r4}
+  iam-url: ${ADHYA_IAM_URL:http://127.0.0.1:8081}
+  gateway-key: ${ADHYA_GATEWAY_KEY:}

@@ -18,16 +18,19 @@ class FhirAdapter {
     private static final String SYSTEM = "https://example.test/adhya/";
     private final RestClient client;
     private final ObjectMapper mapper;
+    private final FhirCapabilityService capabilities;
 
-    FhirAdapter(@Value("${adhya.fhir-url}") String url, ObjectMapper mapper) {
+    FhirAdapter(@Value("${adhya.fhir-url}") String url, ObjectMapper mapper, FhirCapabilityService capabilities) {
         var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(2)).build());
         factory.setReadTimeout(Duration.ofSeconds(5));
         this.client = RestClient.builder().baseUrl(url).requestFactory(factory).build();
         this.mapper = mapper;
+        this.capabilities = capabilities;
     }
 
     void write(ObjectNode resource) {
+        capabilities.requireResource(resource.path("resourceType").asText());
         try {
             client.put().uri("/{type}/{id}", resource.path("resourceType").asText(), resource.path("id").asText())
                 .header("Content-Type", "application/fhir+json")
@@ -44,6 +47,7 @@ class FhirAdapter {
 
     void writeTransaction(ArrayNode resources) {
         if (resources.isEmpty()) return;
+        resources.forEach(resource -> capabilities.requireResource(resource.path("resourceType").asText()));
         var bundle = mapper.createObjectNode().put("resourceType", "Bundle").put("type", "transaction");
         var entries = bundle.putArray("entry");
         resources.forEach(resource -> {

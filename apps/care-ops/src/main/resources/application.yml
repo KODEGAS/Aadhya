@@ -30,3 +30,5 @@ management:
 adhya:
   internal-service-key: ${ADHYA_INTERNAL_SERVICE_KEY:}
   events-topic: ${ADHYA_EVENTS_TOPIC:adhya.workspace.clinical.v1}
+  iam-url: ${ADHYA_IAM_URL:http://127.0.0.1:8081}
+  gateway-key: ${ADHYA_GATEWAY_KEY:}

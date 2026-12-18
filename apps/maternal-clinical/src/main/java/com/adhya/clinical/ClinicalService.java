@@ -1,16 +1,17 @@
 package com.adhya.clinical;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,315 +21,395 @@ class ClinicalService {
     private final JdbcTemplate db;
     private final FhirAdapter fhir;
     private final ObjectMapper json;
-    private final ClinicalActorContext actors;
+    private final boolean jsonb;
 
-    ClinicalService(JdbcTemplate db, FhirAdapter fhir, ObjectMapper json, ClinicalActorContext actors) {
+    ClinicalService(JdbcTemplate db, FhirAdapter fhir, ObjectMapper json) {
         this.db = db;
         this.fhir = fhir;
         this.json = json;
-        this.actors = actors;
+        this.jsonb = postgres(db);
     }
 
     @Transactional
     Map<String, Object> registerMother(ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
         if (!actor.provider() && !actor.admin()) throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "Clinical provider access is required.");
         requireRequestId(requestId);
-        String id = UUID.randomUUID().toString();
         String opd = required(input, "opd");
         String name = required(input, "name");
         String dob = required(input, "dob");
         if (LocalDate.parse(dob).isAfter(LocalDate.now())) throw ApiProblem.bad("Date of birth cannot be in the future.");
-        ObjectNode record = input.deepCopy();
-        record.put("id", id).put("clinic", actor.clinic()).put("registeredAt", LocalDate.now().toString());
-        String hash = hash(requestId + record);
-        if (db.queryForObject("SELECT count(*) FROM clinical_command WHERE request_id=?", Integer.class, requestId) > 0)
-            throw ApiProblem.conflict("This request ID was already used.");
+        String id = idFor("mother", requestId);
+        ObjectNode record = input.deepCopy().put("id", id).put("clinic", actor.clinic()).put("registeredAt", LocalDate.now().toString());
+        String hash = hash(input.toString());
+        Map<String, Object> prior = replay(requestId, hash);
+        if (prior != null) return prior;
+        String fhirId = "mother-" + id;
+        guard("Patient", fhirId, hash);
         ObjectNode resource = fhir.patient(id, name, dob, opd);
-        fhir.write(resource);
-        db.update("INSERT INTO clinical_record(kind,id,mother_id,payload,version,fhir_resource_type,fhir_resource_id,actor_user_id,actor_role,actor_clinic,subject_fhir_id,correlation_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            "mother", id, id, record.toString(), 1, "Patient", "mother-" + id, actor.id(), actor.role(), actor.clinic(), "mother-" + id, requestId);
-        db.update("INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state,actor_user_id,actor_role,correlation_id) VALUES(?,?,?,?,?,?,?,?)",
-            requestId, "mother", id, hash, "APPLIED", actor.id(), actor.role(), requestId);
-        db.update("INSERT INTO clinical_outbox(event_id,partition_key,event_type,payload) VALUES(?,?,?,?::jsonb)",
-            UUID.randomUUID(), "mother-" + id, "clinical.patient.upserted.v1",
-            event("clinical.patient.upserted.v1", "mother-" + id, id, record).toString());
-        return response("mother", id, record, "Patient/mother-" + id);
+        fhir.attachRecord(resource, record);
+        fhir.commit(requestId, actor.id(), actor.clinic(), hash, resource);
+        remember("mother", id, id, actor.clinic(), null, opd.toLowerCase(), "Patient", fhirId, fhirId,
+            requestId, hash, actor, "clinical.patient.upserted.v1", record);
+        return response("mother", id, record, "Patient/" + fhirId);
     }
 
     @Transactional(readOnly = true)
     Map<String, Object> getMother(String id, ClinicalActorContext.Actor actor) {
-        Map<String, Object> mother = find("mother", id);
-        authorize(actor, id, (ObjectNode) mother.get("data"));
-        return mother;
+        Index row = requireIndex("mother", id);
+        authorize(actor, row.motherId(), row.clinic());
+        return readRecord(row);
     }
 
     @Transactional
     Map<String, Object> createPregnancy(String motherId, ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
         if (!actor.provider() && !actor.admin()) throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "Clinical provider access is required.");
         requireRequestId(requestId);
-        Map<String, Object> mother = getMother(motherId, actor);
+        Index mother = requireIndex("mother", motherId);
+        authorize(actor, mother.motherId(), mother.clinic());
         String lmp = required(input, "lmp");
         LocalDate.parse(lmp);
-        String id = UUID.randomUUID().toString();
-        ObjectNode record = input.deepCopy().put("id", id).put("motherId", motherId).put("status", "ACTIVE");
+        String id = idFor("pregnancy", requestId);
+        ObjectNode record = input.deepCopy().put("id", id).put("motherId", motherId).put("status", "ACTIVE").put("clinic", mother.clinic());
+        String hash = hash(input.toString());
+        Map<String, Object> prior = replay(requestId, hash);
+        if (prior != null) return prior;
+        String fhirId = "pregnancy-" + id;
+        guard("EpisodeOfCare", fhirId, hash);
         ObjectNode resource = fhir.pregnancy(id, motherId, lmp);
-        fhir.write(resource);
-        db.update("INSERT INTO clinical_record(kind,id,mother_id,payload,version,fhir_resource_type,fhir_resource_id,actor_user_id,actor_role,actor_clinic,subject_fhir_id,correlation_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            "pregnancy", id, motherId, record.toString(), 1, "EpisodeOfCare", "pregnancy-" + id, actor.id(), actor.role(), actor.clinic(), "mother-" + motherId, requestId);
-        db.update("INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state,actor_user_id,actor_role,correlation_id) VALUES(?,?,?,?,?,?,?,?)",
-            requestId, "pregnancy", id, hash(requestId + record), "APPLIED", actor.id(), actor.role(), requestId);
-        db.update("INSERT INTO clinical_outbox(event_id,partition_key,event_type,payload) VALUES(?,?,?,?::jsonb)",
-            UUID.randomUUID(), "mother-" + motherId, "clinical.pregnancy.created.v1",
-            event("clinical.pregnancy.created.v1", "mother-" + motherId, id, record).toString());
-        return response("pregnancy", id, record, "EpisodeOfCare/pregnancy-" + id);
+        fhir.attachRecord(resource, record);
+        fhir.commit(requestId, actor.id(), mother.clinic(), hash, resource);
+        remember("pregnancy", id, motherId, mother.clinic(), motherId, null, "EpisodeOfCare", fhirId, "mother-" + motherId,
+            requestId, hash, actor, "clinical.pregnancy.created.v1", record);
+        return response("pregnancy", id, record, "EpisodeOfCare/" + fhirId);
     }
 
     @Transactional(readOnly = true)
     Map<String, Object> getPregnancy(String id, ClinicalActorContext.Actor actor) {
-        Map<String, Object> pregnancy = find("pregnancy", id);
-        authorize(actor, ((ObjectNode) pregnancy.get("data")).path("motherId").asText(), null);
-        return pregnancy;
+        Index row = requireIndex("pregnancy", id);
+        authorize(actor, row.motherId(), row.clinic());
+        return readRecord(row);
     }
 
     @Transactional
     Map<String, Object> createObservation(String pregnancyId, ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
         requireProvider(actor);
-        Parent parent = parent("pregnancy", pregnancyId, actor);
+        requireRequestId(requestId);
+        Index pregnancy = requireIndex("pregnancy", pregnancyId);
+        authorize(actor, pregnancy.motherId(), pregnancy.clinic());
         required(input, "date"); required(input, "type"); required(input, "value");
-        String id = UUID.randomUUID().toString();
+        String id = idFor("observation", requestId);
         ObjectNode record = input.deepCopy().put("id", id).put("pregnancyId", pregnancyId).put("recordedBy", actor.name());
-        fhir.write(fhir.observation(id, parent.motherId(), pregnancyId, record));
-        return persist("observation", id, parent.motherId(), record, "Observation", "observation-" + id,
-            "clinical.observation.recorded.v1", requestId, actor);
+        String hash = hash(input.toString());
+        Map<String, Object> prior = replay(requestId, hash);
+        if (prior != null) return prior;
+        String fhirId = "observation-" + id;
+        guard("Observation", fhirId, hash);
+        ObjectNode resource = fhir.observation(id, pregnancy.motherId(), pregnancyId, record);
+        fhir.attachRecord(resource, record);
+        fhir.commit(requestId, actor.id(), pregnancy.clinic(), hash, resource);
+        remember("observation", id, pregnancy.motherId(), pregnancy.clinic(), pregnancyId, null, "Observation", fhirId,
+            "mother-" + pregnancy.motherId(), requestId, hash, actor, "clinical.observation.recorded.v1", record);
+        return response("observation", id, record, "Observation/" + fhirId);
     }
 
     @Transactional(readOnly = true)
-    java.util.List<Map<String, Object>> observations(String pregnancyId, ClinicalActorContext.Actor actor) {
-        Parent parent = parent("pregnancy", pregnancyId, actor);
-        return list("observation", parent.motherId(), "pregnancyId", pregnancyId);
+    List<Map<String, Object>> observations(String pregnancyId, ClinicalActorContext.Actor actor) {
+        Index pregnancy = requireIndex("pregnancy", pregnancyId);
+        authorize(actor, pregnancy.motherId(), pregnancy.clinic());
+        return list("observation", pregnancyId).stream().map(this::readRecord).toList();
     }
 
     @Transactional
     Map<String, Object> createUltrasound(String pregnancyId, ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
         requireProvider(actor);
-        Parent parent = parent("pregnancy", pregnancyId, actor);
+        requireRequestId(requestId);
+        Index pregnancy = requireIndex("pregnancy", pregnancyId);
+        authorize(actor, pregnancy.motherId(), pregnancy.clinic());
         required(input, "date"); required(input, "type");
-        String id = UUID.randomUUID().toString();
+        String id = idFor("ultrasound", requestId);
         ObjectNode record = input.deepCopy().put("id", id).put("pregnancyId", pregnancyId).put("sonographer", actor.name());
-        fhir.write(fhir.ultrasound(id, parent.motherId(), pregnancyId, record));
-        return persist("ultrasound", id, parent.motherId(), record, "DiagnosticReport", "ultrasound-" + id,
-            "clinical.ultrasound.recorded.v1", requestId, actor);
+        String hash = hash(input.toString());
+        Map<String, Object> prior = replay(requestId, hash);
+        if (prior != null) return prior;
+        String fhirId = "ultrasound-" + id;
+        guard("DiagnosticReport", fhirId, hash);
+        ObjectNode resource = fhir.ultrasound(id, pregnancy.motherId(), pregnancyId, record);
+        fhir.attachRecord(resource, record);
+        fhir.commit(requestId, actor.id(), pregnancy.clinic(), hash, resource);
+        remember("ultrasound", id, pregnancy.motherId(), pregnancy.clinic(), pregnancyId, null, "DiagnosticReport", fhirId,
+            "mother-" + pregnancy.motherId(), requestId, hash, actor, "clinical.ultrasound.recorded.v1", record);
+        return response("ultrasound", id, record, "DiagnosticReport/" + fhirId);
     }
 
     @Transactional(readOnly = true)
-    java.util.List<Map<String, Object>> ultrasounds(String pregnancyId, ClinicalActorContext.Actor actor) {
-        Parent parent = parent("pregnancy", pregnancyId, actor);
-        return list("ultrasound", parent.motherId(), "pregnancyId", pregnancyId);
+    List<Map<String, Object>> ultrasounds(String pregnancyId, ClinicalActorContext.Actor actor) {
+        Index pregnancy = requireIndex("pregnancy", pregnancyId);
+        authorize(actor, pregnancy.motherId(), pregnancy.clinic());
+        return list("ultrasound", pregnancyId).stream().map(this::readRecord).toList();
     }
 
     @Transactional
     Map<String, Object> recordDelivery(String pregnancyId, ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
         requireProvider(actor);
-        Parent parent = parent("pregnancy", pregnancyId, actor);
+        requireRequestId(requestId);
+        Index pregnancy = requireIndex("pregnancy", pregnancyId);
+        authorize(actor, pregnancy.motherId(), pregnancy.clinic());
         required(input, "date");
         if (!input.path("baby").isObject()) throw ApiProblem.bad("Newborn details are required.");
         ObjectNode baby = (ObjectNode) input.path("baby");
         required(baby, "sex"); required(baby, "weightKg");
+        String hash = hash(input.toString());
+        Map<String, Object> prior = replay(requestId, hash);
+        if (prior != null) return prior;
+        if (index("delivery", pregnancyId) != null)
+            throw ApiProblem.conflict("Delivery is already recorded.");
         String childId = UUID.nameUUIDFromBytes(("child:" + pregnancyId).getBytes(StandardCharsets.UTF_8)).toString();
         ObjectNode child = baby.deepCopy().put("id", childId).put("childId", childId)
-            .put("motherId", parent.motherId()).put("pregnancyId", pregnancyId)
-            .put("name", baby.path("name").asText("Newborn"))
-            .put("dob", input.path("date").asText()).put("regNo", "DELIVERY-" + pregnancyId)
-            .put("clinic", actor.clinic());
-        ObjectNode delivery = input.deepCopy().put("id", pregnancyId).put("pregnancyId", pregnancyId).put("childId", childId)
-            .put("attendant", actor.name());
-        var resources = json.createArrayNode().add(fhir.child(childId, child))
-            .add(fhir.delivery(pregnancyId, parent.motherId(), pregnancyId, delivery, childId));
-        fhir.writeTransaction(resources);
-        persist("child", childId, parent.motherId(), child, "Patient", "child-" + childId,
-            "clinical.child.linked.v1", requestId + ".child", actor);
-        Map<String, Object> saved = persist("delivery", pregnancyId, parent.motherId(), delivery, "Encounter", "delivery-" + pregnancyId,
-            "clinical.delivery.recorded.v1", requestId, actor);
-        db.update("UPDATE clinical_record SET payload = jsonb_set(payload, '{status}', to_jsonb(?::text), true), version = version + 1 WHERE kind='pregnancy' AND id=?",
-            "DELIVERED", pregnancyId);
-        return saved;
+            .put("motherId", pregnancy.motherId()).put("pregnancyId", pregnancyId)
+            .put("name", baby.path("name").asText("Newborn")).put("dob", input.path("date").asText())
+            .put("regNo", "DELIVERY-" + pregnancyId).put("clinic", pregnancy.clinic());
+        ObjectNode delivery = input.deepCopy().put("id", pregnancyId).put("pregnancyId", pregnancyId)
+            .put("childId", childId).put("attendant", actor.name()).put("clinic", pregnancy.clinic());
+        ObjectNode childResource = fhir.child(childId, child);
+        ObjectNode deliveryResource = fhir.delivery(pregnancyId, pregnancy.motherId(), pregnancyId, delivery, childId);
+        fhir.attachRecord(childResource, child);
+        fhir.attachRecord(deliveryResource, delivery);
+        guard("Patient", "child-" + childId, hash);
+        guard("Encounter", "delivery-" + pregnancyId, hash);
+        fhir.commit(requestId, actor.id(), pregnancy.clinic(), hash, childResource, deliveryResource);
+        remember("child", childId, pregnancy.motherId(), pregnancy.clinic(), pregnancyId, null, "Patient", "child-" + childId,
+            "child-" + childId, idFor("child-command", requestId), hash, actor, "clinical.child.linked.v1", child);
+        remember("delivery", pregnancyId, pregnancy.motherId(), pregnancy.clinic(), pregnancyId, null, "Encounter",
+            "delivery-" + pregnancyId, "mother-" + pregnancy.motherId(), requestId, hash, actor,
+            "clinical.delivery.recorded.v1", delivery);
+        return response("delivery", pregnancyId, delivery, "Encounter/delivery-" + pregnancyId);
     }
 
     @Transactional(readOnly = true)
     Map<String, Object> getDelivery(String pregnancyId, ClinicalActorContext.Actor actor) {
-        Parent parent = parent("pregnancy", pregnancyId, actor);
-        return find("delivery", pregnancyId);
+        Index row = requireIndex("delivery", pregnancyId);
+        authorize(actor, row.motherId(), row.clinic());
+        return readRecord(row);
     }
 
     @Transactional(readOnly = true)
-    java.util.List<Map<String, Object>> children(ClinicalActorContext.Actor actor) {
-        if (!actor.provider() && !actor.midwife() && !actor.mother()) throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "Clinical access is required.");
-        if (actor.mother()) return list("child", actor.patientId(), null, null);
-        return db.query("SELECT id,payload,fhir_resource_type,fhir_resource_id,version FROM clinical_record WHERE kind='child' AND payload->>'clinic'=? ORDER BY created_at DESC",
-            (org.springframework.jdbc.core.ResultSetExtractor<java.util.List<Map<String, Object>>>) this::records, actor.clinic());
+    List<Map<String, Object>> children(ClinicalActorContext.Actor actor) {
+        if (!actor.provider() && !actor.midwife() && !actor.mother())
+            throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "Clinical access is required.");
+        String sql = actor.mother()
+            ? "SELECT kind,id,mother_id,clinic,link_id,fhir_resource_type,fhir_resource_id,subject_fhir_id FROM clinical_index WHERE kind='child' AND mother_id=?"
+            : "SELECT kind,id,mother_id,clinic,link_id,fhir_resource_type,fhir_resource_id,subject_fhir_id FROM clinical_index WHERE kind='child' AND clinic=?";
+        String arg = actor.mother() ? actor.patientId() : actor.clinic();
+        return rows(sql, arg).stream().map(this::readRecord).toList();
     }
 
     @Transactional(readOnly = true)
     Map<String, Object> getChild(String id, ClinicalActorContext.Actor actor) {
-        Map<String, Object> child = find("child", id);
-        ObjectNode payload = (ObjectNode) child.get("data");
-        authorize(actor, payload.path("motherId").asText(), payload);
-        return child;
+        Index row = requireIndex("child", id);
+        authorize(actor, row.motherId(), row.clinic());
+        return readRecord(row);
     }
 
     @Transactional
     Map<String, Object> createMedicationRequest(String patientId, ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
         requireProvider(actor);
         requireRequestId(requestId);
-        Map<String, Object> childOrMother = findBySubject(patientId);
-        authorize(actor, String.valueOf(childOrMother.get("motherId")), (ObjectNode) childOrMother.get("data"));
+        Index subject = subject(patientId);
+        authorize(actor, subject.motherId(), subject.clinic());
         required(input, "medication");
         required(input, "dosage");
-        String id = UUID.randomUUID().toString();
+        String id = idFor("medication-request", requestId);
+        ObjectNode record = input.deepCopy().put("id", id);
+        String hash = hash(input.toString());
+        Map<String, Object> prior = replay(requestId, hash);
+        if (prior != null) return prior;
         String fhirId = "medication-request-" + id;
-        fhir.write(fhir.medicationRequest(id, patientId, actor.id(), input));
-        fhir.write(fhir.provenance(id, patientId, actor.id(), "MedicationRequest", fhirId));
-        db.update("INSERT INTO clinical_medication_request(id,fhir_resource_id,subject_fhir_id,pregnancy_id,actor_user_id,actor_role,status,payload) VALUES(?,?,?,?,?,?,?,?::jsonb)",
-            id, fhirId, patientId, nullable(input, "pregnancyId"), actor.id(), actor.role(), "ACTIVE", input.deepCopy().put("id", id).toString());
-        db.update("INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state,actor_user_id,actor_role,correlation_id) VALUES(?,?,?,?,?,?,?,?)",
-            requestId, "medication-request", id, hash(requestId + input), "APPLIED", actor.id(), actor.role(), requestId);
-        return Map.of("kind", "MedicationRequest", "id", id, "fhirReference", "MedicationRequest/" + fhirId, "data", input);
+        guard("MedicationRequest", fhirId, hash);
+        ObjectNode resource = fhir.medicationRequest(id, subject.fhirId(), actor.id(), input);
+        fhir.attachRecord(resource, record);
+        fhir.commit(requestId, actor.id(), subject.clinic(), hash, resource);
+        remember("medication-request", id, subject.motherId(), subject.clinic(), nullable(input, "pregnancyId"), null,
+            "MedicationRequest", fhirId, subject.fhirId(), requestId, hash, actor, "clinical.medication.requested.v1", record);
+        return medicationView(requireIndex("medication-request", id), record);
     }
 
     @Transactional(readOnly = true)
     List<Map<String, Object>> medicationRequests(String patientId, ClinicalActorContext.Actor actor) {
-        Map<String, Object> subject = findBySubject(patientId);
-        authorize(actor, String.valueOf(subject.get("motherId")), (ObjectNode) subject.get("data"));
-        return db.queryForList("SELECT id,fhir_resource_id,subject_fhir_id,pregnancy_id,actor_user_id,status,payload,created_at FROM clinical_medication_request WHERE subject_fhir_id=? ORDER BY created_at DESC", patientId);
+        Index subject = subject(patientId);
+        authorize(actor, subject.motherId(), subject.clinic());
+        return rows("SELECT kind,id,mother_id,clinic,link_id,fhir_resource_type,fhir_resource_id,subject_fhir_id FROM clinical_index WHERE kind='medication-request' AND subject_fhir_id=?",
+            subject.fhirId()).stream().map(this::readRecord).toList();
     }
 
     @Transactional
     Map<String, Object> createChdrRecord(String childId, ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
         requireProvider(actor);
         requireRequestId(requestId);
-        Map<String, Object> child = find("child", childId);
-        authorize(actor, String.valueOf(((ObjectNode) child.get("data")).path("motherId").asText()), (ObjectNode) child.get("data"));
-        String patientId = "child-" + childId;
+        Index child = requireIndex("child", childId);
+        authorize(actor, child.motherId(), child.clinic());
         String type = required(input, "type");
-        String id = UUID.randomUUID().toString();
+        String id = idFor("chdr-" + type, requestId);
+        ObjectNode record = input.deepCopy().put("id", id);
+        String hash = hash(input.toString());
+        Map<String, Object> prior = replay(requestId, hash);
+        if (prior != null) return prior;
+        String patientId = "child-" + childId;
         ObjectNode resource;
         String fhirType;
+        String fhirId;
         if ("questionnaire".equals(type)) {
             resource = fhir.questionnaireResponse(id, patientId, actor.id(), input);
             fhirType = "QuestionnaireResponse";
+            fhirId = resource.path("id").asText();
         } else if ("immunization".equals(type)) {
             resource = fhir.immunization(id, patientId, actor.id(), input);
             fhirType = "Immunization";
+            fhirId = resource.path("id").asText();
         } else {
             required(input, "date");
             resource = fhir.childObservation(id, patientId, actor.id(), input);
             fhirType = "Observation";
+            fhirId = resource.path("id").asText();
         }
-        fhir.write(resource);
-        fhir.write(fhir.provenance(id, patientId, actor.id(), fhirType, resource.path("id").asText()));
-        db.update("INSERT INTO clinical_chdr_record(id,fhir_resource_type,fhir_resource_id,subject_fhir_id,actor_user_id,actor_role,encounter_fhir_id,payload) VALUES(?,?,?,?,?,?,?,?::jsonb)",
-            id, fhirType, resource.path("id").asText(), patientId, actor.id(), actor.role(), nullable(input, "encounterFhirId"), input.deepCopy().put("id", id).toString());
-        db.update("INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state,actor_user_id,actor_role,correlation_id) VALUES(?,?,?,?,?,?,?,?)",
-            requestId, "chdr-" + fhirType, id, hash(requestId + input), "APPLIED", actor.id(), actor.role(), requestId);
-        return Map.of("kind", fhirType, "id", id, "fhirReference", fhirType + "/" + resource.path("id").asText(), "data", input);
+        guard(fhirType, fhirId, hash);
+        fhir.attachRecord(resource, record);
+        fhir.commit(requestId, actor.id(), child.clinic(), hash, resource);
+        String kind = "chdr-" + fhirType;
+        remember(kind, id, child.motherId(), child.clinic(), childId, null, fhirType, fhirId, patientId,
+            requestId, hash, actor, "clinical.chdr.recorded.v1", record);
+        return chdrView(requireIndex(kind, id), record);
     }
 
     @Transactional(readOnly = true)
     List<Map<String, Object>> chdr(String childId, ClinicalActorContext.Actor actor) {
-        Map<String, Object> child = find("child", childId);
-        authorize(actor, String.valueOf(((ObjectNode) child.get("data")).path("motherId").asText()), (ObjectNode) child.get("data"));
-        return db.queryForList("SELECT id,fhir_resource_type,fhir_resource_id,subject_fhir_id,actor_user_id,actor_role,encounter_fhir_id,payload,created_at FROM clinical_chdr_record WHERE subject_fhir_id=? ORDER BY created_at DESC", "child-" + childId);
+        Index child = requireIndex("child", childId);
+        authorize(actor, child.motherId(), child.clinic());
+        return rows("SELECT kind,id,mother_id,clinic,link_id,fhir_resource_type,fhir_resource_id,subject_fhir_id FROM clinical_index WHERE subject_fhir_id=? AND kind LIKE 'chdr-%'",
+            "child-" + childId).stream().map(this::readRecord).toList();
     }
 
-    private Map<String, Object> findBySubject(String patientId) {
+    private Map<String, Object> replay(String requestId, String hash) {
+        List<Map<String, Object>> rows = db.queryForList(
+            "SELECT kind,record_id,request_hash FROM clinical_command WHERE request_id=?", requestId);
+        if (rows.isEmpty()) return null;
+        if (!hash.equals(String.valueOf(rows.get(0).get("request_hash"))))
+            throw ApiProblem.conflict("This Idempotency-Key was already used with a different request.");
+        Index row = requireIndex(String.valueOf(rows.get(0).get("kind")), String.valueOf(rows.get(0).get("record_id")));
+        return readRecord(row);
+    }
+
+    private void guard(String type, String fhirId, String hash) {
+        ObjectNode current = fhir.find(type, fhirId);
+        if (current != null && !hash.equals(fhir.commandHash(current)))
+            throw ApiProblem.conflict("This Idempotency-Key was already used with a different request.");
+    }
+
+    private void remember(String kind, String id, String motherId, String clinic, String linkId, String opdKey,
+                          String fhirType, String fhirId, String subject, String requestId, String hash,
+                          ClinicalActorContext.Actor actor, String eventType, ObjectNode record) {
+        db.update("""
+            INSERT INTO clinical_index(kind,id,mother_id,clinic,link_id,fhir_resource_type,fhir_resource_id,subject_fhir_id)
+            VALUES(?,?,?,?,?,?,?,?)
+            """, kind, id, motherId, clinic, linkId, fhirType, fhirId, subject);
+        if (opdKey != null) db.update("INSERT INTO clinical_opd(opd_key,mother_id) VALUES(?,?)", opdKey, motherId);
+        db.update("""
+            INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state,actor_user_id,actor_role,correlation_id,fhir_resource_type,fhir_resource_id,subject_fhir_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)
+            """, requestId, kind, id, hash, "APPLIED", actor.id(), actor.role(), requestId, fhirType, fhirId, subject);
+        String payload = event(eventType, subject, id, clinic, record.path("name").asText(null)).toString();
+        if (jsonb) {
+            db.update("INSERT INTO clinical_outbox(event_id,partition_key,event_type,payload) VALUES(?,?,?,?::jsonb)",
+                UUID.randomUUID(), subject, eventType, payload);
+        } else {
+            db.update("INSERT INTO clinical_outbox(event_id,partition_key,event_type,payload) VALUES(?,?,?,?)",
+                UUID.randomUUID(), subject, eventType, payload);
+        }
+    }
+
+    private Map<String, Object> readRecord(Index row) {
+        ObjectNode resource = fhir.find(row.fhirType(), row.fhirId());
+        ObjectNode data = fhir.recordOf(resource);
+        if (data == null) throw ApiProblem.unavailable("FHIR has not confirmed the clinical record.");
+        if ("medication-request".equals(row.kind())) return medicationView(row, data);
+        if (row.kind().startsWith("chdr-")) return chdrView(row, data);
+        return response(row.kind(), row.id(), data, row.fhirType() + "/" + row.fhirId());
+    }
+
+    private static Map<String, Object> medicationView(Index row, ObjectNode data) {
+        var view = new LinkedHashMap<String, Object>();
+        view.put("kind", "MedicationRequest");
+        view.put("id", row.id());
+        view.put("fhir_resource_id", row.fhirId());
+        view.put("subject_fhir_id", row.subject());
+        view.put("pregnancy_id", row.linkId());
+        view.put("status", "ACTIVE");
+        view.put("payload", data);
+        view.put("fhirReference", "MedicationRequest/" + row.fhirId());
+        view.put("data", data);
+        return view;
+    }
+
+    private static Map<String, Object> chdrView(Index row, ObjectNode data) {
+        var view = new LinkedHashMap<String, Object>();
+        view.put("id", row.id());
+        view.put("fhir_resource_type", row.fhirType());
+        view.put("fhir_resource_id", row.fhirId());
+        view.put("subject_fhir_id", row.subject());
+        view.put("payload", data);
+        view.put("kind", row.fhirType());
+        view.put("fhirReference", row.fhirType() + "/" + row.fhirId());
+        view.put("data", data);
+        return view;
+    }
+
+    private Index subject(String patientId) {
         String localId = patientId.replaceFirst("^(mother|child)-", "");
         String kind = patientId.startsWith("child-") ? "child" : "mother";
-        return find(kind, localId);
+        Index row = index(kind, localId);
+        if (row == null && patientId.startsWith("child-")) row = index("child", patientId);
+        if (row == null) throw ApiProblem.absent();
+        return row;
     }
 
-    private static String nullable(ObjectNode input, String field) {
-        return input.hasNonNull(field) && !input.path(field).asText().isBlank() ? input.path(field).asText() : null;
+    private List<Index> list(String kind, String linkId) {
+        return rows("SELECT kind,id,mother_id,clinic,link_id,fhir_resource_type,fhir_resource_id,subject_fhir_id FROM clinical_index WHERE kind=? AND link_id=?",
+            kind, linkId);
     }
 
-    private Map<String, Object> persist(String kind, String id, String motherId, ObjectNode record,
-                                        String fhirType, String fhirId, String eventType, String requestId,
-                                        ClinicalActorContext.Actor actor) {
-        requireRequestId(requestId);
-        if (db.queryForObject("SELECT count(*) FROM clinical_command WHERE request_id=?", Integer.class, requestId) > 0)
-            throw ApiProblem.conflict("This request ID was already used.");
-        String subject = "child".equals(kind) ? "child-" + id : "mother-" + motherId;
-        db.update("INSERT INTO clinical_record(kind,id,mother_id,payload,version,fhir_resource_type,fhir_resource_id,actor_user_id,actor_role,actor_clinic,subject_fhir_id,correlation_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            kind, id, motherId, record.toString(), 1, fhirType, fhirId, actor.id(), actor.role(), actor.clinic(), subject, requestId);
-        db.update("INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state,actor_user_id,actor_role,correlation_id) VALUES(?,?,?,?,?,?,?,?)",
-            requestId, kind, id, hash(requestId + record), "APPLIED", actor.id(), actor.role(), requestId);
-        db.update("INSERT INTO clinical_outbox(event_id,partition_key,event_type,payload) VALUES(?,?,?,?::jsonb)",
-            UUID.randomUUID(), "mother-" + motherId, eventType,
-            event(eventType, "mother-" + motherId, id, record).toString());
-        return response(kind, id, record, fhirType + "/" + fhirId);
+    private List<Index> rows(String sql, Object... args) {
+        return db.query(sql, (rs, row) -> new Index(rs.getString("kind"), rs.getString("id"), rs.getString("mother_id"),
+            rs.getString("clinic"), rs.getString("link_id"), rs.getString("fhir_resource_type"),
+            rs.getString("fhir_resource_id"), rs.getString("subject_fhir_id")), args);
     }
 
-    private Parent parent(String kind, String id, ClinicalActorContext.Actor actor) {
-        try {
-            return db.query("SELECT mother_id,payload FROM clinical_record WHERE kind=? AND id=?",
-                (org.springframework.jdbc.core.ResultSetExtractor<Parent>) rs -> {
-                if (!rs.next()) throw ApiProblem.absent();
-                String motherId = rs.getString("mother_id");
-                try { authorize(actor, motherId, (ObjectNode) json.readTree(rs.getString("payload"))); }
-                catch (java.io.IOException ex) { throw new IllegalStateException("Stored clinical record is invalid", ex); }
-                return new Parent(motherId);
-                }, kind, id);
-        } catch (org.springframework.dao.EmptyResultDataAccessException ex) { throw ApiProblem.absent(); }
+    private Index requireIndex(String kind, String id) {
+        Index row = index(kind, id);
+        if (row == null) throw ApiProblem.absent();
+        return row;
     }
 
-    private java.util.List<Map<String, Object>> list(String kind, String motherId, String field, String value) {
-        String sql = "SELECT id,payload,fhir_resource_type,fhir_resource_id,version FROM clinical_record WHERE kind=? AND mother_id=?";
-        Object[] params = new Object[]{kind, motherId};
-        if (field != null) { sql += " AND payload->>? = ?"; params = new Object[]{kind, motherId, field, value}; }
-        sql += " ORDER BY created_at DESC";
-        return db.query(sql, (org.springframework.jdbc.core.ResultSetExtractor<java.util.List<Map<String, Object>>>) this::records, params);
-    }
-
-    private java.util.List<Map<String, Object>> records(java.sql.ResultSet rs) throws java.sql.SQLException {
-        var result = new java.util.ArrayList<Map<String, Object>>();
-        while (rs.next()) {
-            try { result.add(response(rs.getString("fhir_resource_type"), rs.getString("id"), (ObjectNode) json.readTree(rs.getString("payload")), rs.getString("fhir_resource_type") + "/" + rs.getString("fhir_resource_id"))); }
-            catch (java.io.IOException ex) { throw new IllegalStateException("Stored clinical record is invalid", ex); }
-        }
-        return result;
+    private Index index(String kind, String id) {
+        List<Index> found = rows("SELECT kind,id,mother_id,clinic,link_id,fhir_resource_type,fhir_resource_id,subject_fhir_id FROM clinical_index WHERE kind=? AND id=?",
+            kind, id);
+        return found.isEmpty() ? null : found.get(0);
     }
 
     private void requireProvider(ClinicalActorContext.Actor actor) {
         if (!actor.provider() && !actor.admin()) throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "Clinical provider access is required.");
     }
 
-    private void authorize(ClinicalActorContext.Actor actor, String motherId, ObjectNode payload) {
+    private void authorize(ClinicalActorContext.Actor actor, String motherId, String clinic) {
         if (actor.admin()) return;
-        if (actor.mother() && actor.patientId().equals(motherId)) return;
-        if ((actor.provider() || actor.midwife()) && payload != null && !payload.path("clinic").asText().isBlank()
-                && actor.clinic().equals(payload.path("clinic").asText())) return;
-        if ((actor.provider() || actor.midwife()) && (payload == null || payload.path("clinic").asText().isBlank())) {
-            String clinic = db.queryForObject("SELECT payload->>'clinic' FROM clinical_record WHERE kind='mother' AND id=?", String.class, motherId);
-            if (actor.clinic().equals(clinic)) return;
-        }
+        if (actor.mother() && actor.patientId() != null && actor.patientId().equals(motherId)) return;
+        if ((actor.provider() || actor.midwife()) && clinic != null && clinic.equals(actor.clinic())) return;
         throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "Clinical record access is not authorized.");
     }
 
-    private record Parent(String motherId) {}
+    private record Index(String kind, String id, String motherId, String clinic, String linkId,
+                         String fhirType, String fhirId, String subject) {}
 
-    private Map<String, Object> find(String kind, String id) {
-        return db.query("SELECT id,payload,fhir_resource_type,fhir_resource_id,version FROM clinical_record WHERE kind=? AND id=?",
-            rs -> {
-                if (!rs.next()) throw ApiProblem.absent();
-                try {
-                    JsonNode payload = json.readTree(rs.getString("payload"));
-                    return response(kind, id, (ObjectNode) payload,
-                        rs.getString("fhir_resource_type") + "/" + rs.getString("fhir_resource_id"));
-                } catch (Exception ex) { throw new IllegalStateException("Stored clinical record is invalid", ex); }
-            }, kind, id);
-    }
-
-    private static Map<String, Object> response(String kind, String id, ObjectNode payload, String fhir) {
-        return Map.of("kind", kind, "id", id, "version", 1, "fhirReference", fhir, "data", payload);
+    private static Map<String, Object> response(String kind, String id, ObjectNode payload, String reference) {
+        return Map.of("kind", kind, "id", id, "version", 1, "fhirReference", reference, "data", payload);
     }
 
     private static String required(ObjectNode input, String field) {
@@ -337,21 +418,40 @@ class ClinicalService {
         return value;
     }
 
+    private static String nullable(ObjectNode input, String field) {
+        return input.hasNonNull(field) && !input.path(field).asText().isBlank() ? input.path(field).asText() : null;
+    }
+
     private static void requireRequestId(String requestId) {
         if (requestId == null || !requestId.matches("[A-Za-z0-9._-]{1,80}"))
             throw ApiProblem.bad("A valid Idempotency-Key is required.");
     }
 
-    private static ObjectNode event(String type, String patient, String recordId, ObjectNode payload) {
-        var event = payload.objectNode();
-        event.put("eventId", UUID.randomUUID().toString()).put("eventType", type)
-            .put("schemaVersion", 1).put("occurredAt", java.time.OffsetDateTime.now().toString())
-            .put("fhirPatientId", patient).put("recordId", recordId).set("payload", payload);
+    private static String idFor(String scope, String requestId) {
+        return UUID.nameUUIDFromBytes((scope + ":" + requestId).getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    private ObjectNode event(String type, String patient, String recordId, String clinic, String name) {
+        var event = json.createObjectNode();
+        event.put("eventId", UUID.randomUUID().toString()).put("eventType", type).put("schemaVersion", 1)
+            .put("occurredAt", java.time.OffsetDateTime.now().toString())
+            .put("fhirPatientId", patient).put("recordId", recordId);
+        ObjectNode payload = event.putObject("payload");
+        if (clinic != null) payload.put("clinic", clinic);
+        if (name != null) payload.put("name", name);
         return event;
     }
 
     private static String hash(String value) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); }
         catch (java.security.NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
+    }
+
+    private static boolean postgres(JdbcTemplate db) {
+        try (Connection connection = db.getDataSource().getConnection()) {
+            return connection.getMetaData().getDatabaseProductName().toLowerCase().contains("postgres");
+        } catch (SQLException ex) {
+            throw new IllegalStateException("Clinical database metadata is unavailable", ex);
+        }
     }
 }

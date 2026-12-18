@@ -2,7 +2,12 @@ openapi: 3.1.0
 info:
   title: Adhya Maternal Clinical Workflow API
   version: 1.0.0
-  description: FHIR-backed medication and child health records.
+  description: >
+    FHIR-backed maternal clinical workflow. Each write is one FHIR transaction containing the
+    resource and a Provenance whose target is that resource. meta.source is
+    urn:adhya:maternal-clinical:{commandId}. PostgreSQL stores the command status and an identifier
+    index only. A repeated Idempotency-Key with the same body returns the same FHIR resource. A
+    different body for that key returns 409.
 servers:
   - url: /api/v1
 security:

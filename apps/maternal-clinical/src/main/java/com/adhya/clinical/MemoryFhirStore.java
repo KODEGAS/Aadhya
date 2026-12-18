@@ -1,0 +1,39 @@
+package com.adhya.clinical;
+
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+
+@Component
+@Profile("test")
+class MemoryFhirStore implements FhirStore {
+    private final ConcurrentHashMap<String, ObjectNode> resources = new ConcurrentHashMap<>();
+
+    @Override
+    public void transaction(ArrayNode batch) {
+        batch.forEach(resource -> resources.put(key(resource.path("resourceType").asText(), resource.path("id").asText()),
+            resource.deepCopy()));
+    }
+
+    @Override
+    public ObjectNode read(String type, String id) {
+        ObjectNode found = resources.get(key(type, id));
+        return found == null ? null : found.deepCopy();
+    }
+
+    void clear() { resources.clear(); }
+
+    int size() { return resources.size(); }
+
+    List<ObjectNode> saved() {
+        var copy = new ArrayList<ObjectNode>();
+        resources.values().forEach(resource -> copy.add(resource.deepCopy()));
+        return copy;
+    }
+
+    private static String key(String type, String id) { return type + "/" + id; }
+}

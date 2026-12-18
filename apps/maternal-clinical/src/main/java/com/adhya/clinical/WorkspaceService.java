@@ -136,6 +136,19 @@ class WorkspaceService {
         return Map.of("clinics", clinics, "mothers", mothers, "highRisk", highRisk, "completedVisits", completed, "deliveries", deliveries);
     }
 
+    Map<String, String> assignment(String clinic, String opd) {
+        Integer clinics = db.queryForObject("SELECT count(*) FROM clinical_index WHERE kind='clinic' AND clinic=?", Integer.class, clinic);
+        if (clinics == null || clinics == 0) throw ApiProblem.absent();
+        if (opd == null || opd.isBlank()) return Map.of();
+        List<Map<String, Object>> mothers = db.queryForList("""
+            SELECT i.id FROM clinical_opd o
+            JOIN clinical_index i ON i.kind='mother' AND i.id=o.mother_id
+            WHERE o.opd_key=? AND i.clinic=?
+            """, opd.strip().toLowerCase(java.util.Locale.ROOT), clinic);
+        if (mothers.isEmpty()) throw ApiProblem.absent();
+        return Map.of("patientId", column(mothers.get(0), "id"));
+    }
+
     Map<String, Object> health(ClinicalActorContext.Actor actor) {
         requireActor(actor);
         if (!actor.admin()) throw new ApiProblem(HttpStatus.FORBIDDEN, "Platform health requires an administrator.");

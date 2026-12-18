@@ -90,6 +90,8 @@ async function gateway(request: NextRequest, { params }: Context) {
         domain === "reports" ||
         (domain === "admin" && ["clinics", "health"].includes(action ?? "")) ||
         (domain === "children" && !operationalChild)));
+  if (!preview && !isIam && !isCareOps && !isClinical)
+    return Response.json({ message: "Unknown API route." }, { status: 404 });
   const serviceBase = preview
     ? isIam
       ? preview.iam
@@ -98,9 +100,7 @@ async function gateway(request: NextRequest, { params }: Context) {
       ? new URL(process.env["ADHYA_IAM_URL"] ?? "http://127.0.0.1:8081")
       : isCareOps
         ? new URL(process.env["ADHYA_CARE_OPS_URL"]!)
-        : isClinical
-          ? new URL(process.env["ADHYA_CLINICAL_URL"]!)
-          : new URL(process.env["ADHYA_API_URL"] ?? "http://127.0.0.1:8080");
+        : new URL(process.env["ADHYA_CLINICAL_URL"]!);
   const upstream = new URL(
     `/api/v1/${segments.map(encodeURIComponent).join("/")}${request.nextUrl.search}`,
     serviceBase,

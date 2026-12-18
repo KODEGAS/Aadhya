@@ -123,6 +123,24 @@ class WorkspaceReadTests {
     }
 
     @Test
+    void clinicAssignmentUsesTheFhirIndex() throws Exception {
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "admin-1", "Synthetic Admin", "ADMIN", "Clinic A", ""));
+        postJson("/api/v1/admin/clinics", "clinic-key-assign",
+            "{\"name\":\"Clinic A\",\"district\":\"Colombo\",\"type\":\"MOH clinic\",\"address\":\"1 Test Lane\",\"phone\":\"0110000000\",\"lead\":\"Dr Synthetic\"}");
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "doc-1", "Dr Synthetic", "DOCTOR", "Clinic A", ""));
+        MvcResult created = postJson("/api/v1/patients/mothers", "mother-key-assign",
+            "{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-9\"}");
+        String motherId = json.readTree(created.getResponse().getContentAsString()).path("id").asText();
+        mvc.perform(get("/api/v1/internal/workspace/assignment").param("clinic", "Clinic A").param("opd", "OPD-9"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.patientId").value(motherId));
+        mvc.perform(get("/api/v1/internal/workspace/assignment").param("clinic", "Missing Clinic"))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
     void healthChecksThePlatformDependencies() throws Exception {
         when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
             "admin-1", "Synthetic Admin", "ADMIN", "Clinic A", ""));

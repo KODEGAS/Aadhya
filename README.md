@@ -1822,7 +1822,7 @@ docker compose ps
 
 Open [http://localhost:3000/login](http://localhost:3000/login) and use the bootstrap email and password configured by `ADHYA_BOOTSTRAP_EMAIL` and `ADHYA_BOOTSTRAP_PASSWORD`. If port 3000 is occupied, set `WEB_PORT` in `.env` to an available port. Only the web app is published on loopback; backend APIs, PostgreSQL, Kafka, and FHIR are private to the Compose networks.
 
-`demo-api` remains in the stack as a compatibility fallback while selected routes are served by the extracted maternal-clinical and care-ops services. Growth analysis is optional and advisory:
+The local stack routes workspace APIs to IAM, maternal clinical, and care operations. Growth analysis is optional and advisory:
 
 ```bash
 docker compose --profile advisory up --build -d

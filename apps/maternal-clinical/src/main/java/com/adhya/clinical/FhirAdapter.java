@@ -3,70 +3,75 @@ package com.adhya.clinical;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import java.time.Duration;
-import java.net.http.HttpClient;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
-import org.springframework.web.client.RestClientResponseException;
 
 @Component
 class FhirAdapter {
-    private static final String SYSTEM = "https://example.test/adhya/";
-    private final RestClient client;
+    static final String SYSTEM = "https://example.test/adhya/";
+    static final String RECORD = SYSTEM + "record";
+    static final String COMMAND_HASH = SYSTEM + "command-hash";
+    private final FhirStore store;
     private final ObjectMapper mapper;
-    private final FhirCapabilityService capabilities;
 
-    FhirAdapter(@Value("${adhya.fhir-url}") String url, ObjectMapper mapper, FhirCapabilityService capabilities) {
-        var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(2)).build());
-        factory.setReadTimeout(Duration.ofSeconds(5));
-        this.client = RestClient.builder().baseUrl(url).requestFactory(factory).build();
+    FhirAdapter(FhirStore store, ObjectMapper mapper) {
+        this.store = store;
         this.mapper = mapper;
-        this.capabilities = capabilities;
     }
 
-    void write(ObjectNode resource) {
-        capabilities.requireResource(resource.path("resourceType").asText());
-        try {
-            client.put().uri("/{type}/{id}", resource.path("resourceType").asText(), resource.path("id").asText())
-                .header("Content-Type", "application/fhir+json")
-                .body(resource).retrieve().toBodilessEntity();
-        } catch (RestClientResponseException ex) {
-            if (ex.getStatusCode().is4xxClientError())
-                throw new ApiProblem(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
-                    "FHIR rejected the clinical record.");
-            throw ApiProblem.unavailable("FHIR has not confirmed the clinical record.");
-        } catch (RestClientException ex) {
-            throw ApiProblem.unavailable("FHIR is temporarily unavailable.");
-        }
+    void attachRecord(ObjectNode resource, ObjectNode record) {
+        resource.withArray("extension").addObject().put("url", RECORD).put("valueString", record.toString());
     }
 
-    void writeTransaction(ArrayNode resources) {
-        if (resources.isEmpty()) return;
-        resources.forEach(resource -> capabilities.requireResource(resource.path("resourceType").asText()));
-        var bundle = mapper.createObjectNode().put("resourceType", "Bundle").put("type", "transaction");
-        var entries = bundle.putArray("entry");
-        resources.forEach(resource -> {
-            ObjectNode entry = entries.addObject();
-            entry.set("resource", resource);
-            entry.putObject("request").put("method", "PUT")
-                .put("url", resource.path("resourceType").asText() + "/" + resource.path("id").asText());
-        });
-        try {
-            client.post().uri("").header("Content-Type", "application/fhir+json")
-                .body(bundle).retrieve().toBodilessEntity();
-        } catch (RestClientResponseException ex) {
-            if (ex.getStatusCode().is4xxClientError())
-                throw new ApiProblem(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
-                    "FHIR rejected the clinical transaction.");
-            throw ApiProblem.unavailable("FHIR has not confirmed the clinical transaction.");
-        } catch (RestClientException ex) {
-            throw ApiProblem.unavailable("FHIR is temporarily unavailable.");
+    ObjectNode recordOf(ObjectNode resource) {
+        if (resource == null) return null;
+        for (JsonNode extension : resource.path("extension")) {
+            if (RECORD.equals(extension.path("url").asText()) && extension.hasNonNull("valueString")) {
+                try { return (ObjectNode) mapper.readTree(extension.path("valueString").asText()); }
+                catch (java.io.IOException ex) { throw new IllegalStateException("Stored FHIR record is invalid", ex); }
+            }
         }
+        return null;
+    }
+
+    String commandHash(ObjectNode resource) {
+        if (resource == null) return "";
+        for (JsonNode extension : resource.path("extension"))
+            if (COMMAND_HASH.equals(extension.path("url").asText())) return extension.path("valueString").asText("");
+        return "";
+    }
+
+    void commit(String commandId, String actorId, String clinic, String hash, ObjectNode... resources) {
+        var batch = mapper.createArrayNode();
+        for (ObjectNode resource : resources) {
+            stamp(resource, commandId, clinic, hash);
+            batch.add(resource);
+            batch.add(provenanceFor(resource, actorId, commandId));
+        }
+        store.transaction(batch);
+    }
+
+    ObjectNode find(String type, String id) { return store.read(type, id); }
+
+    private void stamp(ObjectNode resource, String commandId, String clinic, String hash) {
+        ObjectNode meta = resource.with("meta");
+        meta.put("source", "urn:adhya:maternal-clinical:" + commandId);
+        if (clinic != null && !clinic.isBlank()) {
+            meta.withArray("tag").addObject().put("system", SYSTEM + "clinic").put("code", clinic);
+        }
+        resource.withArray("extension").addObject().put("url", COMMAND_HASH).put("valueString", hash);
+    }
+
+    private ObjectNode provenanceFor(ObjectNode target, String actorId, String commandId) {
+        var resource = mapper.createObjectNode().put("resourceType", "Provenance")
+            .put("id", "provenance-" + target.path("id").asText())
+            .put("recorded", java.time.OffsetDateTime.now().toString());
+        resource.putArray("target").addObject()
+            .put("reference", target.path("resourceType").asText() + "/" + target.path("id").asText());
+        resource.putArray("agent").addObject().putObject("who").put("reference", "Practitioner/" + actorId);
+        resource.putArray("entity").addObject().put("role", "source").putObject("what")
+            .put("reference", "urn:adhya:maternal-clinical:" + commandId);
+        resource.putObject("meta").put("source", "urn:adhya:maternal-clinical:" + commandId);
+        return resource;
     }
 
     ObjectNode patient(String id, String name, String dob, String opd) {
@@ -105,7 +110,7 @@ class FhirAdapter {
             .put("conclusion", input.path("findings").asText("Synthetic ultrasound report"));
         resource.putObject("subject").put("reference", "Patient/mother-" + patientId);
         resource.putObject("code").put("text", input.path("type").asText("Ultrasound"));
-        resource.putObject("extension").put("url", SYSTEM + "pregnancy")
+        resource.putArray("extension").addObject().put("url", SYSTEM + "pregnancy")
             .putObject("valueReference").put("reference", "EpisodeOfCare/pregnancy-" + pregnancyId);
         return resource;
     }
@@ -176,12 +181,4 @@ class FhirAdapter {
         return resource;
     }
 
-    ObjectNode provenance(String id, String patientId, String actorId, String targetType, String targetId) {
-        var resource = mapper.createObjectNode().put("resourceType", "Provenance")
-            .put("id", "provenance-" + id).put("recorded", java.time.OffsetDateTime.now().toString());
-        resource.putArray("target").addObject().put("reference", targetType + "/" + targetId);
-        resource.putArray("agent").addObject().putObject("who").put("reference", "Practitioner/" + actorId);
-        resource.putObject("entity").put("role", "source").putObject("what").put("reference", "Patient/" + patientId);
-        return resource;
-    }
 }

@@ -17,6 +17,7 @@ const permitted = new Set([
   "children",
   "appointments",
   "medications",
+  "medication-collections",
   "alerts",
   "notifications",
   "fhir",
@@ -70,17 +71,20 @@ async function gateway(request: NextRequest, { params }: Context) {
   }
   const isIam =
     domain === "auth" || (domain === "admin" && ["users", "iam-audit"].includes(action ?? ""));
+  const operationalChild = domain === "children" && segments.includes("reminders");
   const isCareOps =
     (domain === "alerts" ||
       domain === "notifications" ||
       domain === "appointments" ||
-      domain === "medications") &&
+      domain === "medications" ||
+      domain === "medication-collections" ||
+      operationalChild) &&
     !!process.env["ADHYA_CARE_OPS_URL"];
   const isClinical =
     domain === "patients" ||
     domain === "pregnancies" ||
     domain === "fhir" ||
-    (domain === "children" && !!process.env["ADHYA_CLINICAL_URL"]);
+    (domain === "children" && !operationalChild && !!process.env["ADHYA_CLINICAL_URL"]);
   const serviceBase = preview
     ? isIam
       ? preview.iam

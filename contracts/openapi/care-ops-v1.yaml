@@ -2,7 +2,12 @@ openapi: 3.1.0
 info:
   title: Adhya Care Operations API
   version: 1.0.0
-  description: Operational appointment, collection, reminder, and CHDR workflow APIs.
+  description: >
+    Operational appointment, collection, reminder, and CHDR workflow APIs.
+    An Appointment is written to FHIR with Provenance. Status changes update that same Appointment.
+    A collection slot is workflow state only. Collecting writes one MedicationDispense plus Provenance
+    and stores the MedicationRequest reference, not a copy of the prescription.
+    Reminder acknowledgements and the notification stream stay in care operations.
 servers:
   - url: /api/v1
 security:
@@ -20,10 +25,11 @@ paths:
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AppointmentRequest' } } } }
       responses:
-        '201': { description: Appointment created }
+        '201': { description: Appointment created in FHIR with Provenance }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Idempotency-Key was already used for a different command }
         '422': { $ref: '#/components/responses/Unprocessable' }
   /appointments/{id}/{action}:
     post:
@@ -31,17 +37,43 @@ paths:
       parameters:
         - { $ref: '#/components/parameters/Id' }
         - { name: action, in: path, required: true, schema: { type: string, enum: [cancel, complete, no-show] } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
       responses:
-        '200': { description: Appointment transitioned }
+        '200': { description: The same Appointment was updated in FHIR. Local status is a projection. }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Idempotency-Key was already used for a different command }
+  /notifications/stream:
+    get:
+      operationId: notificationStream
+      responses:
+        '200': { description: One Server-Sent Event named alerts for the caller's operational alerts }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /children/{id}/reminders/acknowledge:
+    post:
+      operationId: acknowledgeReminder
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key]
+              properties:
+                key: { type: string, maxLength: 200 }
+      responses:
+        '204': { description: Reminder acknowledgement stored as operational state }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /medication-collections:
     post:
       operationId: createMedicationCollection
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CollectionRequest' } } } }
       responses:
-        '201': { description: Collection slot booked }
+        '201': { description: Collection slot booked. No medication details are copied. }
+        '409': { description: Idempotency-Key was already used for a different command }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
     get:
@@ -52,7 +84,7 @@ paths:
       operationId: collectMedication
       parameters: [{ $ref: '#/components/parameters/Id' }]
       responses:
-        '200': { description: MedicationDispense confirmed in FHIR }
+        '200': { description: One MedicationDispense and Provenance written. The prescription is referenced, not copied. }
         '422': { $ref: '#/components/responses/Unprocessable' }
   /chdr/tasks:
     post:

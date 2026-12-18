@@ -25,6 +25,16 @@ class MemoryFhirStore implements FhirStore {
         return found == null ? null : found.deepCopy();
     }
 
+    @Override
+    public List<ObjectNode> search(String type, String field, String value) {
+        var found = new ArrayList<ObjectNode>();
+        resources.values().forEach(resource -> {
+            if (type.equals(resource.path("resourceType").asText()) && value.equals(resource.path(field).asText()))
+                found.add(resource.deepCopy());
+        });
+        return found;
+    }
+
     void clear() { resources.clear(); }
 
     int size() { return resources.size(); }

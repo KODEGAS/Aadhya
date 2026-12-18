@@ -14,7 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 class FhirCapabilityService {
-    private static final Set<String> REQUIRED = Set.of("Patient", "Appointment", "Encounter", "MedicationRequest", "MedicationDispense", "QuestionnaireResponse", "Observation", "Immunization", "Provenance", "AuditEvent");
+    private static final Set<String> REQUIRED = Set.of("Patient", "Appointment", "Encounter", "MedicationRequest", "MedicationDispense", "QuestionnaireResponse", "Observation", "Immunization", "Provenance", "AuditEvent", "Organization", "Location");
     private final RestClient client;
     private volatile JsonNode capability;
 

@@ -57,6 +57,26 @@ class HttpFhirStore implements FhirStore {
     }
 
     @Override
+    public java.util.List<ObjectNode> search(String type, String field, String value) {
+        try {
+            JsonNode body = client.get().uri(builder -> builder.path("/{type}")
+                    .queryParam(field, value).queryParam("_count", "200").build(type))
+                .header("Accept", "application/fhir+json").retrieve().body(JsonNode.class);
+            var found = new java.util.ArrayList<ObjectNode>();
+            if (body != null) body.path("entry").forEach(entry -> {
+                if (entry.path("resource") instanceof ObjectNode resource) found.add(resource);
+            });
+            return found;
+        } catch (RestClientResponseException ex) {
+            if (ex.getStatusCode().is4xxClientError())
+                throw new ApiProblem(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "FHIR rejected the search.");
+            throw ApiProblem.unavailable("FHIR has not confirmed the search.");
+        } catch (RestClientException ex) {
+            throw ApiProblem.unavailable("FHIR is temporarily unavailable.");
+        }
+    }
+
+    @Override
     public ObjectNode read(String type, String id) {
         try {
             JsonNode body = client.get().uri("/{type}/{id}", type, id)

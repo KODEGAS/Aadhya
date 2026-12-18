@@ -39,4 +39,16 @@ class FhirAdapterTest {
         assertThat(appointment.path("start").asText()).isEqualTo("2026-11-04T09:30:00+05:30");
         assertThat(appointment.path("end").asText()).isEqualTo("2026-11-04T10:00:00+05:30");
     }
+
+    @Test
+    void postpartumVisitsAreEncountersLinkedToTheirPregnancyEpisode() {
+        var payload = instance.objectNode().put("date","2026-11-04").put("pregnancyId","pregnancy-1");
+
+        var encounter = adapter.map("postpartumVisits","pp1","m1",null,payload).get(0);
+
+        assertThat(encounter.path("resourceType").asText()).isEqualTo("Encounter");
+        assertThat(encounter.at("/type/0/text").asText()).isEqualTo("Postpartum visit");
+        assertThat(encounter.at("/episodeOfCare/0/reference").asText())
+            .isEqualTo("EpisodeOfCare/pregnancy-pregnancy-1");
+    }
 }

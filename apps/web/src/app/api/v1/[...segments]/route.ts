@@ -76,13 +76,11 @@ async function gateway(request: NextRequest, { params }: Context) {
       domain === "appointments" ||
       domain === "medications") &&
     !!process.env["ADHYA_CARE_OPS_URL"];
-  const clinicalChildWorkflow =
-    domain === "children" && (segments[2] === "overview" || segments[2] === "chdr");
   const isClinical =
     domain === "patients" ||
     domain === "pregnancies" ||
     domain === "fhir" ||
-    (clinicalChildWorkflow && !!process.env["ADHYA_CLINICAL_URL"]);
+    (domain === "children" && !!process.env["ADHYA_CLINICAL_URL"]);
   const serviceBase = preview
     ? isIam
       ? preview.iam

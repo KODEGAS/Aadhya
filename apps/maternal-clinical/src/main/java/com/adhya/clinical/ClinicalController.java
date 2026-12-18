@@ -116,4 +116,53 @@ class ClinicalController {
     List<Map<String, Object>> chdrRecords(@PathVariable String childId, HttpServletRequest request) {
         return service.chdr(childId, actors.identity(request));
     }
+
+    @GetMapping("/patients/mothers")
+    List<com.fasterxml.jackson.databind.node.ObjectNode> mothers(HttpServletRequest request) {
+        return service.mothers(actors.identity(request));
+    }
+
+    @GetMapping("/pregnancies")
+    List<com.fasterxml.jackson.databind.node.ObjectNode> pregnancies(HttpServletRequest request) {
+        return service.pregnancies(actors.identity(request));
+    }
+
+    @GetMapping("/pregnancies/{id}/postpartum-visits")
+    List<com.fasterxml.jackson.databind.node.ObjectNode> postpartum(@PathVariable String id, HttpServletRequest request) {
+        return service.postpartum(id, actors.identity(request));
+    }
+
+    @PostMapping("/pregnancies/{id}/postpartum-visits")
+    @ResponseStatus(HttpStatus.CREATED)
+    com.fasterxml.jackson.databind.node.ObjectNode postpartum(@PathVariable String id, @RequestBody com.fasterxml.jackson.databind.node.ObjectNode body,
+                                                             @RequestHeader("Idempotency-Key") String requestId, HttpServletRequest request) {
+        return service.createPostpartum(id, body, requestId, actors.identity(request));
+    }
+
+    @PostMapping("/children")
+    @ResponseStatus(HttpStatus.CREATED)
+    com.fasterxml.jackson.databind.node.ObjectNode child(@RequestBody com.fasterxml.jackson.databind.node.ObjectNode body,
+                                                         @RequestHeader("Idempotency-Key") String requestId, HttpServletRequest request) {
+        return service.registerChild(body, requestId, actors.identity(request));
+    }
+
+    @GetMapping("/children/{childId}/{section:growth|vaccinations|visits|feeding|supplements|assessments|dental|risks|special-care}")
+    List<com.fasterxml.jackson.databind.node.ObjectNode> section(@PathVariable String childId, @PathVariable String section, HttpServletRequest request) {
+        return service.sectionRecords(childId, section, actors.identity(request));
+    }
+
+    @PostMapping("/children/{childId}/{section:growth|vaccinations|visits|feeding|supplements|assessments|dental|risks|special-care}")
+    @ResponseStatus(HttpStatus.CREATED)
+    com.fasterxml.jackson.databind.node.ObjectNode section(@PathVariable String childId, @PathVariable String section,
+                                                           @RequestBody com.fasterxml.jackson.databind.node.ObjectNode body,
+                                                           @RequestHeader("Idempotency-Key") String requestId, HttpServletRequest request) {
+        return service.createSection(childId, section, body, requestId, actors.identity(request));
+    }
+
+    @PatchMapping("/children/{childId}/growth/{recordId}")
+    com.fasterxml.jackson.databind.node.ObjectNode correctGrowth(@PathVariable String childId, @PathVariable String recordId,
+                                                                 @RequestBody com.fasterxml.jackson.databind.node.ObjectNode body,
+                                                                 @RequestHeader("Idempotency-Key") String requestId, HttpServletRequest request) {
+        return service.correctGrowth(childId, recordId, body, requestId, actors.identity(request));
+    }
 }

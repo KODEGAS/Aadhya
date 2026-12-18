@@ -80,11 +80,16 @@ async function gateway(request: NextRequest, { params }: Context) {
       domain === "medication-collections" ||
       operationalChild) &&
     !!process.env["ADHYA_CARE_OPS_URL"];
+  const clinicalConfigured = !!process.env["ADHYA_CLINICAL_URL"];
   const isClinical =
     domain === "patients" ||
     domain === "pregnancies" ||
     domain === "fhir" ||
-    (domain === "children" && !operationalChild && !!process.env["ADHYA_CLINICAL_URL"]);
+    (clinicalConfigured &&
+      (domain === "portal" ||
+        domain === "reports" ||
+        (domain === "admin" && ["clinics", "health"].includes(action ?? "")) ||
+        (domain === "children" && !operationalChild)));
   const serviceBase = preview
     ? isIam
       ? preview.iam

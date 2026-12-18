@@ -7,4 +7,6 @@ interface FhirStore {
     void transaction(ArrayNode resources);
 
     ObjectNode read(String type, String id);
+
+    java.util.List<ObjectNode> search(String type, String field, String value);
 }

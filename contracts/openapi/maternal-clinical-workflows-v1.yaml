@@ -7,7 +7,8 @@ info:
     resource and a Provenance whose target is that resource. meta.source is
     urn:adhya:maternal-clinical:{commandId}. PostgreSQL stores the command status and an identifier
     index only. A repeated Idempotency-Key with the same body returns the same FHIR resource. A
-    different body for that key returns 409.
+    different body for that key returns 409. Portal summary and clinic reports read those FHIR
+    records. Creating a clinic writes one Organization and one Location.
 servers:
   - url: /api/v1
 security:
@@ -29,6 +30,46 @@ paths:
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ChdrRecord' } } } }
       responses: { '201': { description: FHIR QuestionnaireResponse, Observation, or Immunization created } }
+  /portal/summary:
+    get:
+      operationId: portalSummary
+      responses:
+        '200': { description: Workspace read model assembled from FHIR records in the caller scope }
+        '401': { description: Authentication required }
+  /admin/clinics:
+    post:
+      operationId: createClinic
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, district, type, address]
+              properties:
+                name: { type: string, maxLength: 120 }
+                district: { type: string, maxLength: 100 }
+                type: { type: string, enum: ["MOH clinic", Hospital] }
+                address: { type: string, maxLength: 300 }
+                phone: { type: string, maxLength: 80 }
+                lead: { type: string, maxLength: 100 }
+      responses:
+        '201': { description: Organization, Location, and Provenance written }
+        '403': { description: Administrator role required }
+        '409': { description: Idempotency-Key was already used for a different clinic }
+  /reports/clinic-summary:
+    get:
+      operationId: clinicSummary
+      responses:
+        '200': { description: Clinic counts taken from FHIR records and fulfilled Appointments }
+        '403': { description: Clinical provider access is required }
+  /admin/health:
+    get:
+      operationId: platformHealth
+      responses:
+        '200': { description: IAM, maternal clinical, care operations, and FHIR metadata status }
+        '403': { description: Administrator role required }
 components:
   parameters:
     PatientId: { name: patientId, in: path, required: true, schema: { type: string, minLength: 1 } }

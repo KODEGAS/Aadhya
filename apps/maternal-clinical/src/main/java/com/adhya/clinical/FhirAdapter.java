@@ -41,11 +41,22 @@ class FhirAdapter {
     }
 
     void commit(String commandId, String actorId, String clinic, String hash, ObjectNode... resources) {
+        commit(commandId, actorId, clinic, hash, null, resources);
+    }
+
+    void commitRevision(String commandId, String actorId, String clinic, String hash, String reason, ObjectNode... resources) {
+        commit(commandId, actorId, clinic, hash, reason, resources);
+    }
+
+    private void commit(String commandId, String actorId, String clinic, String hash, String reason, ObjectNode... resources) {
         var batch = mapper.createArrayNode();
         for (ObjectNode resource : resources) {
             stamp(resource, commandId, clinic, hash);
             batch.add(resource);
-            batch.add(provenanceFor(resource, actorId, commandId));
+            String provenanceId = reason == null
+                ? "provenance-" + resource.path("id").asText()
+                : "provenance-" + resource.path("id").asText() + "-" + commandId;
+            batch.add(provenanceFor(resource, actorId, commandId, provenanceId, reason));
         }
         store.transaction(batch);
     }
@@ -61,15 +72,30 @@ class FhirAdapter {
         resource.withArray("extension").addObject().put("url", COMMAND_HASH).put("valueString", hash);
     }
 
-    private ObjectNode provenanceFor(ObjectNode target, String actorId, String commandId) {
+    ObjectNode section(String type, String id, String patientId) {
+        var resource = mapper.createObjectNode().put("resourceType", type).put("id", id);
+        String reference = "Patient/" + patientId;
+        if ("Immunization".equals(type)) resource.putObject("patient").put("reference", reference);
+        else resource.putObject("subject").put("reference", reference);
+        resource.put("status", switch (type) {
+            case "Observation" -> "final";
+            case "Condition" -> "active";
+            case "Encounter" -> "finished";
+            default -> "completed";
+        });
+        return resource;
+    }
+
+    private ObjectNode provenanceFor(ObjectNode target, String actorId, String commandId, String provenanceId, String reason) {
         var resource = mapper.createObjectNode().put("resourceType", "Provenance")
-            .put("id", "provenance-" + target.path("id").asText())
+            .put("id", provenanceId)
             .put("recorded", java.time.OffsetDateTime.now().toString());
         resource.putArray("target").addObject()
             .put("reference", target.path("resourceType").asText() + "/" + target.path("id").asText());
         resource.putArray("agent").addObject().putObject("who").put("reference", "Practitioner/" + actorId);
         resource.putArray("entity").addObject().put("role", "source").putObject("what")
             .put("reference", "urn:adhya:maternal-clinical:" + commandId);
+        if (reason != null && !reason.isBlank()) resource.putArray("reason").addObject().put("text", reason);
         resource.putObject("meta").put("source", "urn:adhya:maternal-clinical:" + commandId);
         return resource;
     }

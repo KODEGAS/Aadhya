@@ -281,12 +281,169 @@ class ClinicalService {
     }
 
     @Transactional(readOnly = true)
+    List<ObjectNode> mothers(ClinicalActorContext.Actor actor) {
+        if (!actor.provider() && !actor.midwife() && !actor.admin())
+            throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "Clinical access is required.");
+        if (actor.admin()) return List.of();
+        return rows("SELECT kind,id,mother_id,clinic,link_id,fhir_resource_type,fhir_resource_id,subject_fhir_id FROM clinical_index WHERE kind='mother' AND clinic=?",
+            actor.clinic()).stream().map(row -> document(row)).toList();
+    }
+
+    @Transactional(readOnly = true)
+    List<ObjectNode> pregnancies(ClinicalActorContext.Actor actor) {
+        if (!actor.provider() && !actor.midwife() && !actor.admin())
+            throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "Clinical access is required.");
+        if (actor.admin()) return List.of();
+        String sql = actor.mother()
+            ? "SELECT kind,id,mother_id,clinic,link_id,fhir_resource_type,fhir_resource_id,subject_fhir_id FROM clinical_index WHERE kind='pregnancy' AND mother_id=?"
+            : "SELECT kind,id,mother_id,clinic,link_id,fhir_resource_type,fhir_resource_id,subject_fhir_id FROM clinical_index WHERE kind='pregnancy' AND clinic=?";
+        return rows(sql, actor.mother() ? actor.patientId() : actor.clinic()).stream().map(this::document).toList();
+    }
+
+    @Transactional
+    ObjectNode createPostpartum(String pregnancyId, ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
+        Index pregnancy = requireIndex("pregnancy", pregnancyId);
+        return createLinked("postpartum", "Encounter", "postpartum-", pregnancy, pregnancy.id(), "mother-" + pregnancy.motherId(),
+            input, requestId, actor, "clinical.postpartum.recorded.v1");
+    }
+
+    @Transactional(readOnly = true)
+    List<ObjectNode> postpartum(String pregnancyId, ClinicalActorContext.Actor actor) {
+        Index pregnancy = requireIndex("pregnancy", pregnancyId);
+        authorize(actor, pregnancy.motherId(), pregnancy.clinic());
+        return list("postpartum", pregnancyId).stream().map(this::document).toList();
+    }
+
+    @Transactional
+    ObjectNode registerChild(ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
+        if (!actor.provider() && !actor.midwife() && !actor.admin())
+            throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "Clinical provider access is required.");
+        requireRequestId(requestId);
+        required(input, "name");
+        required(input, "dob");
+        required(input, "sex");
+        String motherId = nullable(input, "motherId");
+        String clinic = actor.clinic();
+        if (motherId != null) {
+            Index mother = requireIndex("mother", motherId);
+            authorize(actor, mother.motherId(), mother.clinic());
+            clinic = mother.clinic();
+        }
+        String id = idFor("child-registration", requestId);
+        ObjectNode record = input.deepCopy().put("id", id).put("childId", id).put("clinic", clinic);
+        if (motherId != null) record.put("motherId", motherId);
+        String hash = hash(input.toString());
+        Map<String, Object> prior = replay(requestId, hash);
+        if (prior != null) return (ObjectNode) prior.get("data");
+        String fhirId = "child-" + id;
+        guard("Patient", fhirId, hash);
+        ObjectNode resource = fhir.child(id, record);
+        fhir.attachRecord(resource, record);
+        fhir.commit(requestId, actor.id(), clinic, hash, resource);
+        remember("child", id, motherId == null ? id : motherId, clinic, motherId, null, "Patient", fhirId, fhirId,
+            requestId, hash, actor, "clinical.child.registered.v1", record);
+        return record;
+    }
+
+    @Transactional
+    ObjectNode createSection(String childId, String section, ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
+        Section mapped = section(section);
+        Index child = requireIndex("child", childId);
+        return createLinked(mapped.kind(), mapped.fhirType(), mapped.prefix(), child, childId, "child-" + childId,
+            input, requestId, actor, "clinical." + mapped.kind() + ".recorded.v1");
+    }
+
+    @Transactional(readOnly = true)
+    List<ObjectNode> sectionRecords(String childId, String section, ClinicalActorContext.Actor actor) {
+        Section mapped = section(section);
+        Index child = requireIndex("child", childId);
+        authorize(actor, child.motherId(), child.clinic());
+        return list(mapped.kind(), childId).stream().map(this::document).toList();
+    }
+
+    @Transactional
+    ObjectNode correctGrowth(String childId, String recordId, ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
+        if (!actor.provider() && !actor.midwife() && !actor.admin())
+            throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "Clinical provider access is required.");
+        requireRequestId(requestId);
+        String reason = required(input, "reason");
+        Index child = requireIndex("child", childId);
+        authorize(actor, child.motherId(), child.clinic());
+        Index row = requireIndex("growth", recordId);
+        if (!childId.equals(row.linkId())) throw ApiProblem.absent();
+        String hash = hash(input.toString());
+        Map<String, Object> prior = replay(requestId, hash);
+        if (prior != null) return (ObjectNode) prior.get("data");
+        ObjectNode current = document(row);
+        ObjectNode corrected = current.deepCopy();
+        input.fields().forEachRemaining(field -> {
+            if (!"reason".equals(field.getKey())) corrected.set(field.getKey(), field.getValue());
+        });
+        int version = corrected.path("version").asInt(1) + 1;
+        corrected.put("version", version).put("lastCorrectionReason", reason);
+        ObjectNode resource = fhir.section("Observation", row.fhirId(), "child-" + childId);
+        fhir.attachRecord(resource, corrected);
+        fhir.commitRevision(requestId, actor.id(), child.clinic(), hash, reason, resource);
+        db.update("""
+            INSERT INTO clinical_command(request_id,kind,record_id,request_hash,state,actor_user_id,actor_role,correlation_id,fhir_resource_type,fhir_resource_id,subject_fhir_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)
+            """, requestId, "growth", recordId, hash, "APPLIED", actor.id(), actor.role(), requestId, "Observation", row.fhirId(), "child-" + childId);
+        return corrected;
+    }
+
+    @Transactional(readOnly = true)
     List<Map<String, Object>> chdr(String childId, ClinicalActorContext.Actor actor) {
         Index child = requireIndex("child", childId);
         authorize(actor, child.motherId(), child.clinic());
         return rows("SELECT kind,id,mother_id,clinic,link_id,fhir_resource_type,fhir_resource_id,subject_fhir_id FROM clinical_index WHERE subject_fhir_id=? AND kind LIKE 'chdr-%'",
             "child-" + childId).stream().map(this::readRecord).toList();
     }
+
+    private ObjectNode createLinked(String kind, String fhirType, String prefix, Index parent, String linkId,
+                                    String patientFhirId, ObjectNode input, String requestId,
+                                    ClinicalActorContext.Actor actor, String eventType) {
+        if (!actor.provider() && !actor.midwife() && !actor.admin())
+            throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "Clinical provider access is required.");
+        requireRequestId(requestId);
+        authorize(actor, parent.motherId(), parent.clinic());
+        String id = idFor(kind, requestId);
+        ObjectNode record = input.deepCopy().put("id", id).put("childId", linkId);
+        if ("postpartum".equals(kind)) record.put("pregnancyId", parent.id());
+        String hash = hash(input.toString());
+        Map<String, Object> prior = replay(requestId, hash);
+        if (prior != null) return (ObjectNode) prior.get("data");
+        String fhirId = prefix + id;
+        guard(fhirType, fhirId, hash);
+        ObjectNode resource = fhir.section(fhirType, fhirId, patientFhirId);
+        fhir.attachRecord(resource, record);
+        fhir.commit(requestId, actor.id(), parent.clinic(), hash, resource);
+        remember(kind, id, parent.motherId(), parent.clinic(), linkId, null, fhirType, fhirId, patientFhirId,
+            requestId, hash, actor, eventType, record);
+        return record;
+    }
+
+    private ObjectNode document(Index row) {
+        ObjectNode data = fhir.recordOf(fhir.find(row.fhirType(), row.fhirId()));
+        if (data == null) throw ApiProblem.unavailable("FHIR has not confirmed the clinical record.");
+        return data;
+    }
+
+    private Section section(String name) {
+        return switch (name) {
+            case "growth" -> new Section("growth", "Observation", "growth-");
+            case "vaccinations" -> new Section("vaccine", "Immunization", "immunization-");
+            case "visits" -> new Section("visit", "Encounter", "visit-");
+            case "feeding" -> new Section("feeding", "QuestionnaireResponse", "feeding-");
+            case "supplements" -> new Section("supplement", "MedicationDispense", "supplement-");
+            case "assessments" -> new Section("assessment", "QuestionnaireResponse", "assessment-");
+            case "dental" -> new Section("dental", "Encounter", "dental-");
+            case "risks" -> new Section("risk", "Condition", "risk-");
+            case "special-care" -> new Section("special", "Encounter", "special-");
+            default -> throw ApiProblem.bad("Unknown child section.");
+        };
+    }
+
+    private record Section(String kind, String fhirType, String prefix) {}
 
     private Map<String, Object> replay(String requestId, String hash) {
         List<Map<String, Object>> rows = db.queryForList(

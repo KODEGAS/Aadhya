@@ -54,7 +54,7 @@ class DemoIdentity implements ApplicationRunner {
                  @Value("${ADHYA_GATEWAY_KEY}") String gatewayKey,
                  @Value("${ADHYA_BOOTSTRAP_EMAIL:}") String bootstrapEmail,
                  @Value("${ADHYA_BOOTSTRAP_PASSWORD:}") String bootstrapPassword,
-                 @Value("${ADHYA_API_URL:http://127.0.0.1:8080}") String apiUrl) {
+                 @Value("${ADHYA_CLINICAL_URL:http://127.0.0.1:8082}") String clinicalUrl) {
         if (gatewayKey.length() < 32) throw new IllegalArgumentException("A random gateway key is required.");
         this.db = db;
         this.passwords = passwords;
@@ -66,7 +66,7 @@ class DemoIdentity implements ApplicationRunner {
         var http = java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
         var factory = new JdkClientHttpRequestFactory(http);
         factory.setReadTimeout(Duration.ofSeconds(5));
-        this.clinical = RestClient.builder().baseUrl(apiUrl).requestFactory(factory)
+        this.clinical = RestClient.builder().baseUrl(clinicalUrl).requestFactory(factory)
             .defaultHeader("X-Adhya-Gateway", gatewayKey).build();
     }
 

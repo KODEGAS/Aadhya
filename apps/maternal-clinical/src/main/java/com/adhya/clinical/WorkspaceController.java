@@ -37,4 +37,10 @@ class WorkspaceController {
     Map<String, Object> health(HttpServletRequest request) {
         return workspace.health(actors.identity(request));
     }
+
+    @GetMapping("/internal/workspace/assignment")
+    Map<String, String> assignment(@RequestParam String clinic, @RequestParam(defaultValue = "") String opd, HttpServletRequest request) {
+        actors.requireGateway(request);
+        return workspace.assignment(clinic, opd);
+    }
 }

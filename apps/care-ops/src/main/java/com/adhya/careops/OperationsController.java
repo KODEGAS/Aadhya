@@ -39,14 +39,15 @@ class OperationsController {
     }
 
     @PostMapping("/api/v1/appointments/{id}/{action}")
-    Map<String, Object> transitionAppointment(@PathVariable String id, @PathVariable String action, HttpServletRequest request) {
+    Map<String, Object> transitionAppointment(@PathVariable String id, @PathVariable String action,
+            @RequestHeader("Idempotency-Key") String requestId, HttpServletRequest request) {
         String status = switch (action) {
             case "cancel" -> "CANCELLED";
             case "complete" -> "COMPLETED";
             case "no-show" -> "NO_SHOW";
             default -> throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown appointment action.");
         };
-        return service.transitionAppointment(id, status, actors.identity(request));
+        return service.transitionAppointment(id, status, actors.identity(request), requestId);
     }
 
     @PostMapping("/api/v1/medication-collections")
@@ -62,8 +63,14 @@ class OperationsController {
     }
 
     @PostMapping("/api/v1/medication-collections/{id}/collect")
-    Map<String, Object> collect(@PathVariable String id, HttpServletRequest request) {
-        return service.collect(id, actors.identity(request));
+    Map<String, Object> collect(@PathVariable String id, @RequestHeader(value = "Idempotency-Key", required = false) String requestId, HttpServletRequest request) {
+        return service.collect(id, actors.identity(request), requestId);
+    }
+
+    @PostMapping("/api/v1/children/{id}/reminders/acknowledge")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void acknowledgeReminder(@PathVariable String id, @RequestBody ObjectNode body, HttpServletRequest request) {
+        service.acknowledgeReminder(id, body.path("key").asText(""), actors.identity(request));
     }
 
     @PostMapping("/api/v1/chdr/tasks")

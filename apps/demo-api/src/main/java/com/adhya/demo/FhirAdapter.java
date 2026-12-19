@@ -156,7 +156,13 @@ class FhirAdapter {
                 r.putObject("class").put("system", "http://terminology.hl7.org/CodeSystem/v3-ActCode").put("code", "AMB");
                 ref(r, "subject", subject);
                 r.putObject("period").put("start", date);
-                r.putArray("type").addObject().put("text", kind.equals("deliveries") ? "Delivery" : kind);
+                r.putArray("type").addObject().put("text", switch (kind) {
+                    case "deliveries" -> "Delivery";
+                    case "postpartumVisits" -> "Postpartum visit";
+                    default -> kind;
+                });
+                if (kind.equals("postpartumVisits"))
+                    r.putArray("episodeOfCare").addObject().put("reference", "EpisodeOfCare/pregnancy-" + p.path("pregnancyId").asText());
                 if (kind.equals("deliveries") && p.path("baby").hasNonNull("childId"))
                     r.putArray("extension").addObject().put("url", DEMO_NS + "newborn")
                         .putObject("valueReference").put("reference", "Patient/child-" + p.path("baby").path("childId").asText());

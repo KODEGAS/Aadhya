@@ -75,6 +75,19 @@ class ClinicalController {
         return service.getDelivery(id, actors.identity(request));
     }
 
+    @GetMapping("/pregnancies/{id}/postpartum-visits")
+    List<Map<String, Object>> postpartumVisits(@PathVariable String id, HttpServletRequest request) {
+        return service.postpartumVisits(id, actors.identity(request));
+    }
+
+    @PostMapping("/pregnancies/{id}/postpartum-visits")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String, Object> postpartumVisit(@PathVariable String id, @RequestBody ObjectNode body,
+                                        @RequestHeader("Idempotency-Key") String requestId,
+                                        HttpServletRequest request) {
+        return service.recordPostpartumVisit(id, body, requestId, actors.identity(request));
+    }
+
     @PostMapping("/pregnancies/{id}/delivery")
     @ResponseStatus(HttpStatus.CREATED)
     Map<String, Object> delivery(@PathVariable String id, @RequestBody ObjectNode body,

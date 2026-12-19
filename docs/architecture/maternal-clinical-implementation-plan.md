@@ -19,7 +19,7 @@ Deliver a secure first maternal clinical slice in `apps/maternal-clinical`: an a
 
 ### Build and runtime dependencies
 
-- Java 21, Spring Boot 3, Maven, and Spring Security OAuth2 Resource Server.
+- Java 25, Spring Boot 3, Maven, and Spring Security OAuth2 Resource Server.
 - HAPI FHIR R4 client library for FHIR REST calls; use it as a client only, not as a second FHIR server.
 - PostgreSQL for the WSO2 FHIR Server; a separate maternal-service database only for OPD sequence state, idempotency/command journal, and event outbox if/when events are published.
 - Flyway for maternal-service-owned database migrations.

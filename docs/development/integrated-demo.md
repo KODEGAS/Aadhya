@@ -6,7 +6,7 @@ The four Next.js portals use synthetic records with PostgreSQL, WSO2 FHIR R4, an
 
 ## Start on Windows
 
-Install Java 21, Maven, Node.js 22.18 or newer, and Docker Compose. From the repository root, run:
+Install Java 25, Maven, Node.js 22.18 or newer, and Docker Compose. From the repository root, run:
 
 ```powershell
 .\infra\local\start-demo.ps1 -WithCompose

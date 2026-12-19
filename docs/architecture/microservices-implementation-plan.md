@@ -28,7 +28,7 @@ All asynchronous communication --> Kafka
 All public interfaces         --> contracts/openapi, contracts/events, contracts/fhir
 ```
 
-The initial extraction uses Spring Boot and Java 21 for IAM, maternal clinical,
+The initial extraction uses Spring Boot and Java 25 for IAM, maternal clinical,
 care operations, and event processing because IAM and the current backend already
 use that stack. `growth-ml` may use Python/FastAPI when its research scope is
 approved. WSO2 FHIR remains an external clinical resource server, not a library

@@ -32,7 +32,8 @@ class FhirAdapter {
         meta.path("rest").forEach(rest -> rest.path("resource").forEach(res -> types.add(res.path("type").asText())));
         if (!types.containsAll(Set.of("Patient", "RelatedPerson", "EpisodeOfCare", "Observation", "DiagnosticReport",
             "Encounter", "Immunization", "MedicationRequest", "MedicationAdministration",
-            "Condition", "QuestionnaireResponse", "Appointment", "Organization")))
+            "Condition", "QuestionnaireResponse", "Appointment", "Organization", "ImmunizationRecommendation",
+            "Provenance", "AuditEvent")))
             throw ApiProblem.unavailable("The configured FHIR R4 endpoint omits required demo resources.");
     }
 
@@ -46,7 +47,64 @@ class FhirAdapter {
     }
 
     JsonNode patient(String id, boolean everything) {
-        return fetch("/Patient/mother-" + id + (everything ? "/$everything" : ""));
+        JsonNode payload = fetch("/Patient/mother-" + id + (everything ? "/$everything" : ""));
+        if (everything && payload instanceof ObjectNode bundle && bundle.path("entry").isArray()) {
+            var safe = instance.arrayNode();
+            bundle.path("entry").forEach(entry -> {
+                if (!"AuditEvent".equals(entry.path("resource").path("resourceType").asText())) safe.add(entry);
+            });
+            bundle.set("entry", safe);
+            if (bundle.has("total")) bundle.put("total", safe.size());
+        }
+        return payload;
+    }
+
+    static void tagCommand(ObjectNode resource, java.util.UUID command) {
+        resource.withObjectProperty("meta").withArray("tag").addObject()
+            .put("system", DEMO_NS + "command").put("code", command.toString());
+    }
+
+    static ObjectNode provenance(java.util.UUID id, ActorContext.Actor actor, String action,
+                                 String reason, ArrayNode mapped) {
+        var value = resource("Provenance", "prv-" + id)
+            .put("recorded", java.time.OffsetDateTime.now().format(INSTANT));
+        var targets = value.putArray("target");
+        mapped.forEach(item -> targets.addObject().put("reference",
+            item.path("resourceType").asText() + "/" + item.path("id").asText()));
+        value.putObject("activity").put("text", action);
+        if (!reason.isBlank()) value.putArray("reason").addObject().put("text", reason);
+        var agent = value.putArray("agent").addObject();
+        agent.putArray("role").addObject().put("text", actor.role());
+        actor(agent.putObject("who"), actor);
+        return value;
+    }
+
+    static ObjectNode auditEvent(java.util.UUID id, String service, ActorContext.Actor actor, String action,
+                                 String target, String outcome, String requestId) {
+        var value = resource("AuditEvent", "audit-" + id)
+            .put("recorded", java.time.OffsetDateTime.now().format(INSTANT))
+            .put("outcome", "SUCCESS".equals(outcome) ? "0" : "8");
+        value.putObject("type").put("system", "http://terminology.hl7.org/CodeSystem/audit-event-type").put("code", "rest");
+        value.putArray("subtype").addObject().put("system", DEMO_NS + "audit-action").put("code", action);
+        value.put("action", switch (action) {
+            case "CREATE" -> "C";
+            case "READ", "EXPORT" -> "R";
+            case "UPDATE", "VERIFY" -> "U";
+            default -> "E";
+        });
+        var agent = value.putArray("agent").addObject().put("requestor", true);
+        actor(agent.putObject("who"), actor);
+        var source = value.putObject("source").putObject("observer");
+        source.putObject("identifier").put("system", DEMO_NS + "service").put("value", service);
+        var entity = value.putArray("entity").addObject().put("name", target);
+        if (requestId != null && !requestId.isBlank())
+            entity.putArray("detail").addObject().put("type", "request-id").put("valueString", requestId);
+        return value;
+    }
+
+    private static void actor(ObjectNode reference, ActorContext.Actor actor) {
+        reference.put("display", actor.name()).putObject("identifier")
+            .put("system", DEMO_NS + "iam-account").put("value", actor.id());
     }
 
     void write(ArrayNode resources) {
@@ -211,7 +269,11 @@ class FhirAdapter {
             case "risks", "special" -> {
                 r = resource("Condition", kind + "-" + id).put("recordedDate", date);
                 ref(r, "subject", subject);
-                code(r, "code", null, text(p, "description", text(p, "concern", "Demo concern")));
+                code(r, "code", null, text(p, "description", text(p, "concern", "Care concern")));
+                String workflow = p.path(kind.equals("risks") ? "status" : "condition").asText();
+                r.putObject("clinicalStatus").putArray("coding").addObject()
+                    .put("system","http://terminology.hl7.org/CodeSystem/condition-clinical")
+                    .put("code","RESOLVED".equals(workflow) ? "resolved" : "active");
             }
             case "feeding", "assessments" -> {
                 r = resource("QuestionnaireResponse", kind + "-" + id)
@@ -224,6 +286,31 @@ class FhirAdapter {
                     answers.fields().forEachRemaining(answer -> items.addObject().put("linkId", answer.getKey())
                         .putArray("answer").addObject().put("valueString", answer.getValue().asText()));
                 }
+            }
+            case "vaccineForecasts" -> {
+                r = resource("ImmunizationRecommendation", "forecast-" + id)
+                    .put("date",p.path("asOf").asText() + "T00:00:00+05:30");
+                ref(r,"patient",subject);
+                r.putArray("identifier").addObject().put("system", DEMO_NS + "immunization-policy")
+                    .put("value",p.path("policyVersion").asText());
+                var recommendations = r.putArray("recommendation");
+                p.path("entries").forEach(dose -> {
+                    var entry = recommendations.addObject();
+                    var vaccine = entry.putArray("vaccineCode").addObject().put("text",dose.path("label").asText());
+                    vaccine.putArray("coding").addObject().put("system",DEMO_NS + "vaccine-dose")
+                        .put("code",dose.path("code").asText());
+                    entry.put("doseNumberString",dose.path("dose").asText());
+                    entry.putObject("forecastStatus").putArray("coding").addObject()
+                        .put("system",DEMO_NS + "forecast-status").put("code",dose.path("status").asText());
+                    if (dose.hasNonNull("due")) {
+                        var criterion = entry.putArray("dateCriterion").addObject()
+                            .put("value",dose.path("due").asText() + "T00:00:00+05:30");
+                        criterion.putObject("code").put("text","Due date");
+                    }
+                    if (dose.hasNonNull("immunizationId"))
+                        entry.putArray("supportingImmunization").addObject()
+                            .put("reference","Immunization/vaccine-" + dose.path("immunizationId").asText());
+                });
             }
             default -> throw ApiProblem.bad("Unknown resource type.");
         }

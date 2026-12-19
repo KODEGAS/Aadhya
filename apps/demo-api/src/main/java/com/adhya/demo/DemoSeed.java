@@ -13,19 +13,21 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Profile;
 
 @Component
+@Profile("!care-operations")
 class DemoSeed implements ApplicationRunner {
     static final List<String> CHILD_RECORDS = List.of("growth","vaccines","visits","feeding","supplements",
         "assessments","dental","risks","special");
     private final ClinicalRecords records;
-    private final CareOperations operations;
+    private final Operations operations;
     private final FhirAdapter fhir;
     private final ObjectMapper json;
     private final Path seedPath;
     private JsonNode seed;
 
-    DemoSeed(ClinicalRecords records, CareOperations operations, FhirAdapter fhir, ObjectMapper json,
+    DemoSeed(ClinicalRecords records, Operations operations, FhirAdapter fhir, ObjectMapper json,
              @Value("${adhya.seed-file}") String seedPath) {
         this.records = records;
         this.operations = operations;

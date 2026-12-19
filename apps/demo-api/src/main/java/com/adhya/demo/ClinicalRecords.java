@@ -20,11 +20,13 @@ import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
-class ClinicalRecords {
+@Profile("!care-operations")
+class ClinicalRecords implements ClinicalSource {
     static final Actor SYSTEM = new Actor("demo-seed", "Demo seed", "SYSTEM", "", null);
     private final Store clinical;
     private final FhirAdapter fhir;
@@ -63,9 +65,22 @@ class ClinicalRecords {
             """).params(kind, actor.clinic(), actor.clinic()).query(this::readRecord).list();
     }
 
-    Record find(String kind, String id) {
+    public Record find(String kind, String id) {
         return clinical.db().sql("SELECT * FROM record_projection WHERE kind = ? AND id = ?")
             .params(kind, id).query(this::readRecord).optional().orElse(null);
+    }
+
+    List<Record> childEntries(String kind, String childId) {
+        return clinical.db().sql("SELECT * FROM record_projection WHERE kind=? AND child_id=? ORDER BY recorded_at,id")
+            .params(kind,childId).query(this::readRecord).list();
+    }
+
+    List<Record> childEntries(String kind, List<String> children) {
+        if (children.isEmpty()) return List.of();
+        return clinical.db().sql("""
+            SELECT * FROM record_projection WHERE kind=:kind AND child_id IN (:children)
+            ORDER BY recorded_at,id
+            """).param("kind",kind).param("children",children).query(this::readRecord).list();
     }
 
     Record findByValue(String kind, String field, String value) {
@@ -74,20 +89,20 @@ class ClinicalRecords {
             """).params(kind, field, value).query(this::readRecord).optional().orElse(null);
     }
 
-    Record require(String kind, String id) {
+    public Record require(String kind, String id) {
         Record record = find(kind, id);
         if (record == null) throw ApiProblem.absent();
         return record;
     }
 
-    boolean canRead(Actor actor, String motherId) {
+    public boolean canRead(Actor actor, String motherId) {
         if (actor.mother()) return Objects.equals(actor.patientId(), motherId);
         if (!actor.provider() && !actor.midwife()) return false;
         Record mother = find("mothers", motherId);
         return mother != null && Objects.equals(actor.clinic(), mother.data().path("clinic").asText());
     }
 
-    void access(Actor actor, Record record, String action, String requestId) {
+    public void access(Actor actor, Record record, String action, String requestId) {
         if (!canRead(actor, record)) {
             audit(actor, action, record.kind() + "/" + record.id(), "DENIED", requestId);
             throw ApiProblem.forbidden();
@@ -114,8 +129,9 @@ class ClinicalRecords {
         }
         validateUniqueness(entry);
         ArrayNode resources = fhir.map(entry.kind(), entry.id(), entry.mother(), entry.child(), entry.data());
-        resources.forEach(resource -> ((ObjectNode) resource).putObject("meta").putArray("tag").addObject()
-            .put("system", "https://example.test/adhya-demo/command").put("code", commandId.toString()));
+        if (!resources.isEmpty()) resources.add(FhirAdapter.provenance(commandId, actor, action,
+            submitted.path("correctionReason").asText(submitted.path("reason").asText("")), resources));
+        resources.forEach(resource -> FhirAdapter.tagCommand((ObjectNode) resource, commandId));
         clinical.tx().executeWithoutResult(status -> {
             Record current = find(entry.kind(), entry.id());
             int version = current == null ? 0 : current.version();
@@ -210,10 +226,14 @@ class ClinicalRecords {
     }
 
     void audit(Actor actor, String action, String resource, String outcome, String requestId) {
-        clinical.db().sql("""
-            INSERT INTO clinical_audit(id,actor_id,actor,role,action,resource,outcome,request_id)
-            VALUES(?,?,?,?,?,?,?,?)
-            """).params(UUID.randomUUID(), actor.id(), actor.name(), actor.role(), action, resource, outcome, requestId).update();
+        clinical.tx().executeWithoutResult(status -> {
+            UUID id = UUID.randomUUID();
+            clinical.db().sql("""
+                INSERT INTO clinical_audit(id,actor_id,actor,role,action,resource,outcome,request_id)
+                VALUES(?,?,?,?,?,?,?,?)
+                """).params(id, actor.id(), actor.name(), actor.role(), action, resource, outcome, requestId).update();
+            FhirAuditDelivery.enqueue(clinical, id, "clinical", actor, action, resource, outcome, requestId);
+        });
     }
 
     List<Map<String, Object>> auditLog() {

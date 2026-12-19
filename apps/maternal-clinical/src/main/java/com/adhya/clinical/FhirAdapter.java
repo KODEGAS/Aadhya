@@ -74,11 +74,32 @@ class FhirAdapter {
         return resource;
     }
 
-    ObjectNode patient(String id, String name, String dob, String opd) {
+    ObjectNode patient(String id, String name, String dob, String opd, String district,
+                       String clinicId, String midwifeIamId) {
         var resource = mapper.createObjectNode().put("resourceType", "Patient").put("id", "mother-" + id);
         resource.putArray("name").addObject().put("text", name);
         resource.put("birthDate", dob);
         resource.putArray("identifier").addObject().put("system", SYSTEM + "opd").put("value", opd);
+        resource.putArray("address").addObject().put("district", district);
+        resource.putObject("managingOrganization").putObject("identifier")
+            .put("system", SYSTEM + "clinic").put("value", clinicId);
+        if (midwifeIamId != null) {
+            resource.putArray("generalPractitioner").addObject().putObject("identifier")
+                .put("system", SYSTEM + "iam-user").put("value", midwifeIamId);
+        }
+        return resource;
+    }
+
+    ObjectNode bloodGroupObservation(String id, String bloodGroup) {
+        var resource = mapper.createObjectNode().put("resourceType", "Observation")
+            .put("id", "blood-group-" + id).put("status", "final");
+        resource.putObject("subject").put("reference", "Patient/mother-" + id);
+        resource.putObject("code").put("text", "ABO and Rh group")
+            .putArray("coding").addObject()
+            .put("system", "http://loinc.org")
+            .put("code", "882-1")
+            .put("display", "ABO and Rh group [Type] in Blood");
+        resource.putObject("valueCodeableConcept").put("text", bloodGroup);
         return resource;
     }
 

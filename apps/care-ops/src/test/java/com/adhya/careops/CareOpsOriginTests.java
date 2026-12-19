@@ -218,6 +218,29 @@ class CareOpsOriginTests {
             .isEqualTo(1);
     }
 
+    @Test
+    void alertPaginationKeepsOtherFamiliesInTheSameClinicOutOfScope() throws Exception {
+        for (String patientId : java.util.List.of("mother-family-1", "mother-family-2")) {
+            db.update("INSERT INTO operational_patient(patient_id,clinic,name) VALUES(?,?,?)",
+                patientId, "Clinic A", "Synthetic family");
+        }
+        for (int index = 1; index <= 3; index++) {
+            db.update("INSERT INTO operational_alert(id,patient_id,severity,title,detail,source_event_id,occurred_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+                "test-alert-" + index, index == 3 ? "mother-family-2" : "mother-family-1", "INFO",
+                "Synthetic alert", "Synthetic alert detail", UUID.randomUUID());
+        }
+        when(actors.identity(any())).thenReturn(new CareOpsActorContext.Actor(
+            "mother-user", "Synthetic Mother", "PATIENT", "Clinic A", "family-1"));
+        mvc.perform(get("/api/v1/alerts").param("limit", "1").param("offset", "0"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value("test-alert-2"));
+        mvc.perform(get("/api/v1/alerts").param("limit", "1").param("offset", "1"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value("test-alert-1"));
+        mvc.perform(get("/api/v1/alerts").param("limit", "1").param("offset", "2"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mvc.perform(get("/api/v1/alerts").param("limit", "501")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/v1/alerts/test-alert-3/acknowledge")).andExpect(status().isForbidden());
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

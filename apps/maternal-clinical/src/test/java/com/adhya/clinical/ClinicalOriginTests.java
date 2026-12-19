@@ -35,6 +35,7 @@ class ClinicalOriginTests {
     @BeforeEach
     void doctor() {
         fhir.clear();
+        db.update("DELETE FROM clinical_record");
         db.update("DELETE FROM clinical_outbox");
         db.update("DELETE FROM clinical_command");
         db.update("DELETE FROM clinical_opd");
@@ -45,7 +46,7 @@ class ClinicalOriginTests {
 
     @Test
     void repeatedMotherCreateKeepsOneFhirPatientAndProvenance() throws Exception {
-        String body = "{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-1\"}";
+        String body = motherBody("Synthetic Mother", "1990-01-01", "OPD-1");
         MvcResult created = postMother(body, "mother-key-1");
         postMother(body, "mother-key-1");
         String id = json.readTree(created.getResponse().getContentAsString()).path("id").asText();
@@ -58,7 +59,7 @@ class ClinicalOriginTests {
         assertThat(db.queryForObject("SELECT count(*) FROM clinical_record", Integer.class)).isZero();
         assertThat(db.queryForObject("SELECT count(*) FROM clinical_command WHERE request_id='mother-key-1'", Integer.class)).isEqualTo(1);
         assertThat(db.queryForObject("SELECT count(*) FROM clinical_index WHERE kind='mother'", Integer.class)).isEqualTo(1);
-        assertThat(fhir.size()).isEqualTo(2);
+        assertThat(fhir.size()).isEqualTo(4);
 
         ObjectNode patient = fhir.read("Patient", "mother-" + id);
         assertThat(patient.path("meta").path("source").asText()).isEqualTo("urn:adhya:maternal-clinical:mother-key-1");
@@ -70,12 +71,137 @@ class ClinicalOriginTests {
     }
 
     @Test
+    void motherRegistrationMapsDistrictClinicAndBloodGroupToFHIR() throws Exception {
+        ObjectNode body = json.createObjectNode()
+            .put("name", "Synthetic Mother")
+            .put("dob", "1990-01-01")
+            .put("opd", "OPD-MAP")
+            .put("bloodGroup", "AB+")
+            .put("district", "Galle")
+            .put("clinic", "Clinic B");
+
+        MvcResult created = postMother(body.toString(), "mother-map-key");
+        String id = json.readTree(created.getResponse().getContentAsString()).path("id").asText();
+
+        ObjectNode patient = fhir.read("Patient", "mother-" + id);
+        assertThat(patient.path("address").path(0).path("district").asText()).isEqualTo("Galle");
+        assertThat(patient.path("managingOrganization").path("identifier").path("system").asText())
+            .isEqualTo(FhirAdapter.SYSTEM + "clinic");
+        assertThat(patient.path("managingOrganization").path("identifier").path("value").asText())
+            .isEqualTo("Clinic A");
+        ObjectNode patientPayload = null;
+        for (var extension : patient.path("extension")) {
+            if (FhirAdapter.RECORD.equals(extension.path("url").asText())) {
+                patientPayload = (ObjectNode) json.readTree(extension.path("valueString").asText());
+            }
+        }
+        assertThat(patientPayload).isNotNull();
+        assertThat(patientPayload.has("clinic")).isFalse();
+        assertThat(patientPayload.has("district")).isFalse();
+        assertThat(patientPayload.has("bloodGroup")).isFalse();
+        assertThat(json.readTree(created.getResponse().getContentAsString()).path("data").path("clinic").asText())
+            .isEqualTo("Clinic A");
+
+        ObjectNode observation = fhir.read("Observation", "blood-group-" + id);
+        assertThat(observation.path("status").asText()).isEqualTo("final");
+        assertThat(observation.path("subject").path("reference").asText()).isEqualTo("Patient/mother-" + id);
+        assertThat(observation.path("code").path("coding").path(0).path("system").asText())
+            .isEqualTo("http://loinc.org");
+        assertThat(observation.path("code").path("coding").path(0).path("code").asText()).isEqualTo("882-1");
+        assertThat(observation.path("valueCodeableConcept").path("text").asText()).isEqualTo("AB+");
+        assertThat(fhir.read("Provenance", "provenance-blood-group-" + id)).isNotNull();
+
+        mvc.perform(get("/api/v1/patients/mothers/" + id))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.bloodGroup").value("AB+"))
+            .andExpect(jsonPath("$.data.district").value("Galle"))
+            .andExpect(jsonPath("$.data.clinic").value("Clinic A"));
+    }
+
+    @Test
+    void invalidBloodGroupDoesNotWriteFHIROrDatabaseRecords() throws Exception {
+        ObjectNode body = json.createObjectNode()
+            .put("name", "Synthetic Mother")
+            .put("dob", "1990-01-01")
+            .put("opd", "OPD-BAD-BG")
+            .put("bloodGroup", "ABO+")
+            .put("district", "Galle");
+
+        mvc.perform(post("/api/v1/patients/mothers")
+                .header("Idempotency-Key", "mother-invalid-blood-group")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body.toString()))
+            .andExpect(status().isBadRequest());
+
+        assertThat(fhir.size()).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_record", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_command", Integer.class)).isZero();
+    }
+
+    @Test
+    void invalidDistrictDoesNotWriteFHIROrDatabaseRecords() throws Exception {
+        ObjectNode body = json.createObjectNode()
+            .put("name", "Synthetic Mother")
+            .put("dob", "1990-01-01")
+            .put("opd", "OPD-BAD-DISTRICT")
+            .put("bloodGroup", "O+")
+            .put("district", "D".repeat(61));
+
+        mvc.perform(post("/api/v1/patients/mothers")
+                .header("Idempotency-Key", "mother-invalid-district")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body.toString()))
+            .andExpect(status().isBadRequest());
+
+        assertThat(fhir.size()).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_record", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index", Integer.class)).isZero();
+    }
+
+    @Test
+    void unverifiedMidwifeIdIsRejectedWithoutWrites() throws Exception {
+        ObjectNode body = json.createObjectNode()
+            .put("name", "Synthetic Mother")
+            .put("dob", "1990-01-01")
+            .put("opd", "OPD-MIDWIFE")
+            .put("bloodGroup", "O+")
+            .put("district", "Galle")
+            .put("midwife", "iam-user-1");
+
+        mvc.perform(post("/api/v1/patients/mothers")
+                .header("Idempotency-Key", "mother-unverified-midwife")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body.toString()))
+            .andExpect(status().isServiceUnavailable());
+
+        assertThat(fhir.size()).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_command", Integer.class)).isZero();
+    }
+
+    @Test
+    void actorWithoutClinicCannotRegisterMother() throws Exception {
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "admin-1", "Admin", "ADMIN", null, ""));
+
+        mvc.perform(post("/api/v1/patients/mothers")
+                .header("Idempotency-Key", "mother-no-clinic")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(motherBody("Synthetic Mother", "1990-01-01", "OPD-NO-CLINIC")))
+            .andExpect(status().isForbidden());
+
+        assertThat(fhir.size()).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index", Integer.class)).isZero();
+    }
+
+    @Test
     void differentBodyForTheSameKeyConflicts() throws Exception {
-        postMother("{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-2\"}", "mother-key-2");
+        postMother(motherBody("Synthetic Mother", "1990-01-01", "OPD-2"), "mother-key-2");
         mvc.perform(post("/api/v1/patients/mothers")
                 .header("Idempotency-Key", "mother-key-2")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"Other Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-2\"}"))
+                .content(motherBody("Other Mother", "1990-01-01", "OPD-2")))
             .andExpect(status().isConflict());
         assertThat(fhir.saved().stream().filter(resource -> "Patient".equals(resource.path("resourceType").asText())).count())
             .isEqualTo(1);
@@ -88,14 +214,14 @@ class ClinicalOriginTests {
         mvc.perform(post("/api/v1/patients/mothers")
                 .header("Idempotency-Key", "mother-key-3")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-3\"}"))
+                .content(motherBody("Synthetic Mother", "1990-01-01", "OPD-3")))
             .andExpect(status().isForbidden());
         assertThat(db.queryForObject("SELECT count(*) FROM clinical_index", Integer.class)).isZero();
     }
 
     @Test
     void anotherClinicCannotReadTheMother() throws Exception {
-        MvcResult created = postMother("{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-4\"}", "mother-key-4");
+        MvcResult created = postMother(motherBody("Synthetic Mother", "1990-01-01", "OPD-4"), "mother-key-4");
         String id = json.readTree(created.getResponse().getContentAsString()).path("id").asText();
         when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
             "doc-2", "Dr Other", "DOCTOR", "Clinic B", ""));
@@ -177,8 +303,7 @@ class ClinicalOriginTests {
     }
 
     private String createPregnancy() throws Exception {
-        MvcResult createdMother = postMother(
-            "{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-P\"}", "mother-postpartum");
+        MvcResult createdMother = postMother(motherBody("Synthetic Mother", "1990-01-01", "OPD-P"), "mother-postpartum");
         String motherId = json.readTree(createdMother.getResponse().getContentAsString()).path("id").asText();
         MvcResult createdPregnancy = mvc.perform(post("/api/v1/patients/mothers/" + motherId + "/pregnancies")
                 .header("Idempotency-Key", "pregnancy-postpartum")
@@ -204,6 +329,16 @@ class ClinicalOriginTests {
                 .content(body))
             .andExpect(status().isCreated())
             .andReturn();
+    }
+
+    private String motherBody(String name, String dob, String opd) {
+        return json.createObjectNode()
+            .put("name", name)
+            .put("dob", dob)
+            .put("opd", opd)
+            .put("bloodGroup", "O+")
+            .put("district", "Colombo")
+            .toString();
     }
 
     private String postpartumBody(String date, int epds) {

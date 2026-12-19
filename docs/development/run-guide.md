@@ -91,6 +91,6 @@ This permanently removes the local Compose database and Kafka data. Do not use `
 - **Port 3000 is already in use:** Set `WEB_PORT` in `.env` to an available local port, then restart the stack.
 - **Services are still starting:** Run `docker compose ps` and `docker compose logs <service>`; dependent APIs wait for healthy PostgreSQL, Kafka, FHIR, and IAM services.
 - **Database credentials or schema changed:** Existing volumes retain their initialized roles and databases. Recreate volumes only if it is safe to discard local data.
-- **Container build fails:** Review the build output for the failing application. Java services use JDK/JRE 21 in their images; the web image uses Node.js 22.
+- **Container build fails:** Review the build output for the failing application. Java services use JDK/JRE 25 in their images; the web image uses Node.js 22.
 
 All local records must be synthetic. This stack is for development and integration testing, not production deployment or real patient data.

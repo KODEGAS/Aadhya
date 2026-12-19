@@ -36,6 +36,14 @@ configuration or fixtures.
 - Required visit fields: date, blood pressure, temperature in Celsius, uterine findings, lochia findings, breastfeeding status, and an integer EPDS score from 0 to 30. Family-planning notes are optional.
 - Records use FHIR `Encounter` with `episodeOfCare` pointing to the pregnancy. Each write includes provenance and emits `clinical.postpartum.recorded.v1`.
 
+### Mother registration
+
+- `POST /api/v1/patients/mothers` requires `name`, `dob`, `opd`, `bloodGroup`, and `district`. Blood group must be one of `A+`, `A-`, `B+`, `B-`, `AB+`, `AB-`, `O+`, or `O-`; district is limited to 60 characters.
+- District maps to `Patient.address[0].district`; the clinic identifier is taken from the authenticated actor and maps to `Patient.managingOrganization.identifier`, regardless of any clinic value in the request.
+- Blood group is represented by an `Observation` with LOINC `882-1` (“ABO and Rh group [Type] in Blood”) referencing the Patient. LOINC `882-1` is the observation code, while the accepted blood group is its coded-text result.
+- Non-empty `midwife` values are currently rejected until IAM provides a contract to verify that the user exists and has the MIDWIFE role. IAM user IDs must not be treated as FHIR Practitioner logical IDs.
+- Mother-list/search backed by a local clinical-payload projection is not implemented. The V5 migration keeps clinical payloads on FHIR; an approved architecture decision is required before adding that projection.
+
 - **Runtime:** Java 25, Spring Boot 3.
 - **FHIR client:** HAPI FHIR R4 client calling the private WSO2 FHIR Server endpoint. HAPI is a client library here, not a server.
 - **Ownership:** FHIR owns Patient demographics and clinical facts. The service database may own OPD sequence/idempotency metadata and an event outbox, but not a second editable patient record.

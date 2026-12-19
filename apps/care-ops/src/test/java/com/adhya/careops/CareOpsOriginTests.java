@@ -194,6 +194,30 @@ class CareOpsOriginTests {
             .andExpect(content().string(org.hamcrest.Matchers.containsString("event:alerts")));
     }
 
+    @Test
+    void bookingCompletionCanRetryAfterTheClinicalHandoffFails() throws Exception {
+        MvcResult created = postAppointment(appointmentBody("Synthetic visit"), "handoff-booking");
+        String id = json.readTree(created.getResponse().getContentAsString()).path("id").asText();
+        String fhirId = "appointment-" + id;
+        org.mockito.Mockito.doThrow(new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "Synthetic outage"))
+            .doNothing().when(childReminders).recordVisit(org.mockito.ArgumentMatchers.eq(fhirId), any());
+        String path = "/api/v1/appointments/" + id + "/complete";
+        mvc.perform(post(path).header("Idempotency-Key", "handoff-complete"))
+            .andExpect(status().isServiceUnavailable());
+        assertThat(db.queryForObject("SELECT status FROM appointment_workflow WHERE id=?", String.class, id))
+            .isEqualTo("BOOKED");
+        mvc.perform(post(path).header("Idempotency-Key", "handoff-complete"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+        mvc.perform(post(path).header("Idempotency-Key", "handoff-complete"))
+            .andExpect(status().isOk());
+        org.mockito.Mockito.verify(childReminders, org.mockito.Mockito.times(2))
+            .recordVisit(org.mockito.ArgumentMatchers.eq(fhirId), any());
+        assertThat(count("Appointment")).isEqualTo(1);
+        assertThat(db.queryForObject("SELECT count(*) FROM ops_command WHERE request_id=?", Integer.class, "handoff-complete"))
+            .isEqualTo(1);
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

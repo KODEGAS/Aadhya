@@ -1276,3 +1276,22 @@
     gap: 6px 12px;
   }
 }
+
+.landing:lang(si) {
+  font-family: "Noto Sans Sinhala Variable", sans-serif;
+}
+
+.landing:lang(ta) {
+  font-family: "Noto Sans Tamil Variable", sans-serif;
+}
+
+.landing:lang(si) :is(h1, h2, h3, .land-art-note strong, .land-preview-focus strong),
+.landing:lang(ta) :is(h1, h2, h3, .land-art-note strong, .land-preview-focus strong) {
+  font-family: inherit;
+  line-height: 1.3;
+}
+
+.landing:lang(si) .land-nav-links a,
+.landing:lang(ta) .land-nav-links a {
+  text-align: center;
+}

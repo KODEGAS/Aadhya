@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   ArrowDownIcon,
   ArrowLeftIcon,
@@ -33,11 +33,20 @@ import {
   type Language,
 } from "./content";
 
+import { landingText } from "./translations";
+
 const startHref = "/login";
+const PageLanguage = createContext<Language>("en");
+
+function useText() {
+  const language = useContext(PageLanguage);
+  return (message: string) => landingText(language, message);
+}
 
 function Brand() {
+  const t = useText();
   return (
-    <Link href="/" className="land-brand" aria-label="Adhya home">
+    <Link href="/" className="land-brand" aria-label={t("Adhya home")}>
       <Image src="/assets/aadhya-mark.png" alt="" width={39} height={39} />
       <span>ADHYA</span>
     </Link>
@@ -45,9 +54,10 @@ function Brand() {
 }
 
 function GetStarted({ arrow = true }: { arrow?: boolean }) {
+  const t = useText();
   return (
     <Link className="land-button land-primary" href={startHref}>
-      Get started {arrow && <ArrowRightIcon size={19} />}
+      {t("Get started")} {arrow && <ArrowRightIcon size={19} />}
     </Link>
   );
 }
@@ -55,12 +65,15 @@ function GetStarted({ arrow = true }: { arrow?: boolean }) {
 function LanguageOptions({
   language,
   onChange,
+  groupLabel = "Family CHDR preview language",
 }: {
   language: Language;
   onChange: (language: Language) => void;
+  groupLabel?: string;
 }) {
+  const t = useText();
   return (
-    <div className="land-language-options" role="group" aria-label="Family CHDR preview language">
+    <div className="land-language-options" role="group" aria-label={t(groupLabel)}>
       {languageKeys.map((key) => (
         <button
           type="button"
@@ -83,6 +96,7 @@ function Header({
   language: Language;
   onChange: (language: Language) => void;
 }) {
+  const t = useText();
   const languageMenu = useRef<HTMLDetailsElement>(null);
   const mobileMenu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -112,37 +126,42 @@ function Header({
     <header className="land-header">
       <div className="land-frame land-nav">
         <Brand />
-        <nav className="land-nav-links" aria-label="Main navigation">
+        <nav className="land-nav-links" aria-label={t("Main navigation")}>
           {sections.map(([id, label]) => (
             <a key={id} href={`#${id}`}>
-              {label}
+              {t(label)}
             </a>
           ))}
         </nav>
         <div className="land-nav-actions">
           <details className="land-language" ref={languageMenu}>
-            <summary aria-label="Family CHDR language preview">
+            <summary aria-label={t("Page language")}>
               <GlobeIcon size={18} />
               <span lang={language}>{languages[language].name}</span>
               <CaretDownIcon size={12} />
             </summary>
             <div className="land-popover">
-              <p className="land-small-title">Family CHDR language preview</p>
-              <LanguageOptions language={language} onChange={onChange} />
-              <div className="land-language-example" lang={language} aria-live="polite">
-                <strong>{languages[language].title}</strong>
-                <p>{languages[language].description}</p>
-              </div>
+              <LanguageOptions
+                language={language}
+                groupLabel="Page language"
+                onChange={(next) => {
+                  onChange(next);
+                  if (languageMenu.current) {
+                    languageMenu.current.open = false;
+                    languageMenu.current.querySelector("summary")?.focus();
+                  }
+                }}
+              />
             </div>
           </details>
           <div className="land-header-cta">
             <GetStarted arrow={false} />
           </div>
           <details className="land-mobile-menu" ref={mobileMenu}>
-            <summary aria-label="Open navigation">
+            <summary aria-label={t("Open navigation")}>
               <ListIcon size={23} />
             </summary>
-            <nav className="land-popover land-mobile-links" aria-label="Mobile navigation">
+            <nav className="land-popover land-mobile-links" aria-label={t("Mobile navigation")}>
               {sections.map(([id, label]) => (
                 <a
                   key={id}
@@ -151,7 +170,7 @@ function Header({
                     if (mobileMenu.current) mobileMenu.current.open = false;
                   }}
                 >
-                  {label}
+                  {t(label)}
                 </a>
               ))}
               <GetStarted />
@@ -164,34 +183,36 @@ function Header({
 }
 
 function Hero({ onWalkthrough }: { onWalkthrough: () => void }) {
+  const t = useText();
   return (
     <section className="land-hero" id="overview" aria-labelledby="hero-title" tabIndex={-1}>
       <div className="land-frame land-hero-grid">
         <div className="land-hero-copy">
           <p className="land-eyebrow">
-            <HeartbeatIcon size={18} /> Maternal & child health
+            <HeartbeatIcon size={18} /> {t("Maternal & child health")}
           </p>
           <h1 id="hero-title">
-            Care that grows <em>with your family.</em>
+            {t("Care that grows")} <em>{t("with your family.")}</em>
           </h1>
           <p className="land-hero-summary">
-            From pregnancy through age five, Adhya connects families, clinicians, midwives and
-            health administrators around a shared care journey.
+            {t(
+              "From pregnancy through age five, Adhya connects families, clinicians, midwives and health administrators around a shared care journey.",
+            )}
           </p>
           <div className="land-cta-row">
             <GetStarted />
             <button className="land-button land-secondary" type="button" onClick={onWalkthrough}>
-              <PlayCircleIcon size={22} /> See how it works
+              <PlayCircleIcon size={22} /> {t("See how it works")}
             </button>
           </div>
           <a className="land-hero-link" href="#care-portals">
-            Explore the care portals <ArrowDownIcon size={16} />
+            {t("Explore the care portals")} <ArrowDownIcon size={16} />
           </a>
         </div>
         <div className="land-hero-art">
           <Image
             src="/assets/landing-maternal.webp"
-            alt="An illustrated mother holding her smiling child under a blush courtyard arch."
+            alt={t("An illustrated mother holding her smiling child under a blush courtyard arch.")}
             width={1440}
             height={1080}
             sizes="(max-width: 800px) 94vw, (max-width: 1344px) 48vw, 620px"
@@ -202,8 +223,8 @@ function Hero({ onWalkthrough }: { onWalkthrough: () => void }) {
               <BookOpenTextIcon size={23} weight="duotone" />
             </span>
             <span>
-              <strong>Family CHDR</strong>
-              <small>Birth to 60 months</small>
+              <strong>{t("Family CHDR")}</strong>
+              <small>{t("Birth to 60 months")}</small>
             </span>
             <ArrowRightIcon className="land-note-arrow" size={16} />
           </a>
@@ -244,6 +265,7 @@ function tabKeys(
 type PreviewState = "ready" | "loading" | "empty" | "error";
 
 function Portals() {
+  const t = useText();
   const [selected, setSelected] = useState(0);
   const [state, setState] = useState<PreviewState>("ready");
   const portal = portalPreviews[selected]!;
@@ -265,14 +287,14 @@ function Portals() {
     >
       <div className="land-frame">
         <header className="land-section-heading" data-land-reveal>
-          <p className="land-kicker">Care portals</p>
-          <h2 id="portals-title">One platform. Four ways to care.</h2>
-          <p>Each role has a workspace for the records and tasks relevant to its work.</p>
+          <p className="land-kicker">{t("Care portals")}</p>
+          <h2 id="portals-title">{t("One platform. Four ways to care.")}</h2>
+          <p>{t("Each role has a workspace for the records and tasks relevant to its work.")}</p>
         </header>
         <div
           className="land-role-tabs"
           role="tablist"
-          aria-label="Care portals"
+          aria-label={t("Care portals")}
           onKeyDown={(event) => tabKeys(event, selected, portalPreviews.length, choose)}
         >
           {portalPreviews.map((item, index) => (
@@ -287,7 +309,7 @@ function Portals() {
               onClick={() => choose(index)}
             >
               <item.icon size={23} weight="duotone" />
-              {item.label}
+              {t(item.label)}
             </button>
           ))}
         </div>
@@ -300,12 +322,12 @@ function Portals() {
         >
           <div className="land-portal-copy land-swap" key={portal.id}>
             <span className={`land-portrait land-portrait-${portal.id}`} aria-hidden="true" />
-            <h3>{portal.heading}</h3>
-            <p>{portal.description}</p>
+            <h3>{t(portal.heading)}</h3>
+            <p>{t(portal.description)}</p>
             <ul>
               {portal.capabilities.map((item) => (
                 <li key={item}>
-                  <CheckCircleIcon size={19} weight="duotone" /> {item}
+                  <CheckCircleIcon size={19} weight="duotone" /> {t(item)}
                 </li>
               ))}
             </ul>
@@ -313,25 +335,25 @@ function Portals() {
           <div className="land-preview">
             <div className="land-preview-bar">
               <span>
-                <portal.icon size={17} /> {portal.workspace}
+                <portal.icon size={17} /> {t(portal.workspace)}
               </span>
               <label>
-                <span className="sr-only">Preview state</span>
+                <span className="sr-only">{t("Preview state")}</span>
                 <select
                   value={state}
                   onChange={(event) => setState(event.target.value as PreviewState)}
                 >
-                  <option value="ready">Example view</option>
-                  <option value="loading">Loading preview</option>
-                  <option value="empty">Empty record</option>
-                  <option value="error">Unavailable</option>
+                  <option value="ready">{t("Example view")}</option>
+                  <option value="loading">{t("Loading preview")}</option>
+                  <option value="empty">{t("Empty record")}</option>
+                  <option value="error">{t("Unavailable")}</option>
                 </select>
               </label>
             </div>
             <div className="land-preview-body" aria-live="polite" aria-busy={state === "loading"}>
               {state === "loading" ? (
                 <div className="land-skeleton" role="status">
-                  <span>Loading preview…</span>
+                  <span>{t("Loading preview…")}</span>
                   <i />
                   <i />
                   <i />
@@ -344,19 +366,21 @@ function Portals() {
                     <WarningCircleIcon size={30} weight="duotone" />
                   )}
                   <strong>
-                    {state === "empty" ? "No records yet" : "The preview is unavailable"}
+                    {t(state === "empty" ? "No records yet" : "The preview is unavailable")}
                   </strong>
                   <p>
-                    {state === "empty"
-                      ? "New entries appear here when the care team records them."
-                      : "Reload the example to continue exploring."}
+                    {t(
+                      state === "empty"
+                        ? "New entries appear here when the care team records them."
+                        : "Reload the example to continue exploring.",
+                    )}
                   </p>
                   {state === "error" && (
                     <button
                       className="land-button land-secondary"
                       onClick={() => setState("loading")}
                     >
-                      Retry preview
+                      {t("Retry preview")}
                     </button>
                   )}
                 </div>
@@ -364,8 +388,8 @@ function Portals() {
                 <div className="land-swap" key={portal.id}>
                   <div className="land-preview-focus">
                     <div>
-                      <strong>{portal.focus}</strong>
-                      <p>{portal.detail}</p>
+                      <strong>{t(portal.focus)}</strong>
+                      <p>{t(portal.detail)}</p>
                     </div>
                     <span className="land-focus-icon">
                       <portal.icon size={32} weight="duotone" />
@@ -377,16 +401,18 @@ function Portals() {
                         <row.icon size={20} weight="duotone" />
                       </span>
                       <div>
-                        <strong>{row.label}</strong>
-                        <small>{row.description}</small>
+                        <strong>{t(row.label)}</strong>
+                        <small>{t(row.description)}</small>
                       </div>
-                      <span className={`land-badge land-${row.tone}`}>{row.state}</span>
+                      <span className={`land-badge land-${row.tone}`}>{t(row.state)}</span>
                     </div>
                   ))}
                 </div>
               )}
             </div>
-            <div className="land-preview-caption">Illustrative preview · Fictional records</div>
+            <div className="land-preview-caption">
+              {t("Illustrative preview · Fictional records")}
+            </div>
           </div>
         </div>
       </div>
@@ -401,6 +427,7 @@ function Journey({
   language: Language;
   onChange: (language: Language) => void;
 }) {
+  const t = useText();
   const [step, setStep] = useState(0);
   const milestone = milestones[step]!;
   const sample = languages[language];
@@ -408,17 +435,18 @@ function Journey({
     <section className="land-section land-journey" id="chdr-growth" aria-labelledby="journey-title">
       <div className="land-frame">
         <header className="land-section-heading" data-land-reveal>
-          <p className="land-kicker">CHDR & growth</p>
-          <h2 id="journey-title">A record for every milestone.</h2>
+          <p className="land-kicker">{t("CHDR & growth")}</p>
+          <h2 id="journey-title">{t("A record for every milestone.")}</h2>
           <p>
-            The Child Health Development Record connects growth, vaccinations, screening and visits
-            from birth to 60 months.
+            {t(
+              "The Child Health Development Record connects growth, vaccinations, screening and visits from birth to 60 months.",
+            )}
           </p>
         </header>
         <div
           className="land-timeline"
           role="tablist"
-          aria-label="Care journey milestones"
+          aria-label={t("Care journey milestones")}
           onKeyDown={(event) => tabKeys(event, step, milestones.length, setStep)}
         >
           {milestones.map((item, index) => (
@@ -435,7 +463,7 @@ function Journey({
               <span>
                 <item.icon size={23} weight="duotone" />
               </span>
-              {item.label}
+              {t(item.label)}
             </button>
           ))}
         </div>
@@ -443,7 +471,9 @@ function Journey({
           <div className="land-journey-art">
             <Image
               src="/assets/landing-clinic.webp"
-              alt="A public health midwife reviewing a child health booklet together with a mother and baby."
+              alt={t(
+                "A public health midwife reviewing a child health booklet together with a mother and baby.",
+              )}
               width={1152}
               height={864}
               sizes="(max-width: 800px) 94vw, (max-width: 1344px) 50vw, 648px"
@@ -457,8 +487,8 @@ function Journey({
               tabIndex={0}
             >
               <div className="land-swap" key={step}>
-                <h3>{milestone.title}</h3>
-                <p>{milestone.description}</p>
+                <h3>{t(milestone.title)}</h3>
+                <p>{t(milestone.description)}</p>
               </div>
             </div>
             <div className="land-family-card">
@@ -466,7 +496,7 @@ function Journey({
                 <span className="land-tile">
                   <BookOpenTextIcon size={22} weight="duotone" />
                 </span>
-                <p>Family CHDR language preview</p>
+                <p>{t("Family CHDR language preview")}</p>
               </div>
               <LanguageOptions language={language} onChange={onChange} />
               <div className="land-family-sample" lang={language} aria-live="polite">
@@ -487,8 +517,8 @@ function Journey({
                 <item.icon size={22} weight="duotone" />
               </span>
               <div>
-                <h3>{item.title}</h3>
-                <p>{item.description}</p>
+                <h3>{t(item.title)}</h3>
+                <p>{t(item.description)}</p>
               </div>
             </article>
           ))}
@@ -496,8 +526,8 @@ function Journey({
         <div className="land-advisory">
           <ChartLineUpIcon size={25} weight="duotone" />
           <p>
-            <strong>Growth review flags are advisory.</strong> A qualified clinician makes any
-            diagnosis.
+            <strong>{t("Growth review flags are advisory.")}</strong>{" "}
+            {t("A qualified clinician makes any diagnosis.")}
           </p>
         </div>
       </div>
@@ -506,13 +536,14 @@ function Journey({
 }
 
 function TrustAndFaq() {
+  const t = useText();
   return (
     <>
       <section className="land-section land-trust" aria-labelledby="trust-title">
         <div className="land-frame">
           <header className="land-section-heading" data-land-reveal>
-            <p className="land-kicker">Privacy & governance</p>
-            <h2 id="trust-title">Shared care with clear access.</h2>
+            <p className="land-kicker">{t("Privacy & governance")}</p>
+            <h2 id="trust-title">{t("Shared care with clear access.")}</h2>
           </header>
           <div className="land-trust-grid">
             {trust.map((item) => (
@@ -520,8 +551,8 @@ function TrustAndFaq() {
                 <span className="land-tile">
                   <item.icon size={25} weight="duotone" />
                 </span>
-                <h3>{item.title}</h3>
-                <p>{item.description}</p>
+                <h3>{t(item.title)}</h3>
+                <p>{t(item.description)}</p>
               </article>
             ))}
           </div>
@@ -530,17 +561,17 @@ function TrustAndFaq() {
       <section className="land-section land-faq" id="faq" aria-labelledby="faq-title">
         <div className="land-frame land-faq-grid">
           <header className="land-section-heading" data-land-reveal>
-            <p className="land-kicker">FAQ</p>
-            <h2 id="faq-title">Questions about getting started</h2>
+            <p className="land-kicker">{t("FAQ")}</p>
+            <h2 id="faq-title">{t("Questions about getting started")}</h2>
           </header>
           <div className="land-questions">
             {questions.map(([question, answer]) => (
               <details key={question} name="land-faq">
                 <summary>
-                  {question}
+                  {t(question)}
                   <PlusIcon size={20} />
                 </summary>
-                <p>{answer}</p>
+                <p>{t(answer)}</p>
               </details>
             ))}
           </div>
@@ -559,6 +590,7 @@ function Walkthrough({
   step: number;
   onStep: (step: number) => void;
 }) {
+  const t = useText();
   const current = walkthroughSteps[step]!;
   const last = step === walkthroughSteps.length - 1;
   return (
@@ -572,11 +604,11 @@ function Walkthrough({
     >
       <div className="land-walkthrough-inner">
         <div className="land-walkthrough-top">
-          <h2 id="walkthrough-title">Adhya walkthrough</h2>
+          <h2 id="walkthrough-title">{t("Adhya walkthrough")}</h2>
           <button
             type="button"
             className="land-icon-button"
-            aria-label="Close walkthrough"
+            aria-label={t("Close walkthrough")}
             onClick={() => dialog.current?.close()}
           >
             <XIcon size={22} />
@@ -587,10 +619,12 @@ function Walkthrough({
             <current.icon size={28} weight="duotone" />
           </span>
           <p className="land-kicker">
-            Step {step + 1} of {walkthroughSteps.length}
+            {t("Step {current} of {total}")
+              .replace("{current}", String(step + 1))
+              .replace("{total}", String(walkthroughSteps.length))}
           </p>
-          <h3>{current.title}</h3>
-          <p>{current.text}</p>
+          <h3>{t(current.title)}</h3>
+          <p>{t(current.text)}</p>
         </div>
         <div className="land-walkthrough-actions">
           <button
@@ -599,7 +633,7 @@ function Walkthrough({
             disabled={step === 0}
             onClick={() => onStep(step - 1)}
           >
-            <ArrowLeftIcon size={16} /> Back
+            <ArrowLeftIcon size={16} /> {t("Back")}
           </button>
           {last ? (
             <GetStarted />
@@ -609,7 +643,7 @@ function Walkthrough({
               className="land-button land-primary"
               onClick={() => onStep(step + 1)}
             >
-              Next <ArrowRightIcon size={16} />
+              {t("Next")} <ArrowRightIcon size={16} />
             </button>
           )}
         </div>
@@ -620,9 +654,19 @@ function Walkthrough({
 
 export function Landing() {
   const [language, setLanguage] = useState<Language>("en");
+  const [previewLanguage, setPreviewLanguage] = useState<Language>("en");
+  const t = (message: string) => landingText(language, message);
   const [walkthroughStep, setWalkthroughStep] = useState(0);
   const page = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const previous = document.documentElement.lang;
+    document.documentElement.lang = language;
+    return () => {
+      document.documentElement.lang = previous;
+    };
+  }, [language]);
 
   useEffect(() => {
     if (
@@ -653,40 +697,42 @@ export function Landing() {
   }
 
   return (
-    <div ref={page} className="landing">
-      <a className="land-skip" href="#overview">
-        Skip to content
-      </a>
-      <Header language={language} onChange={setLanguage} />
-      <main>
-        <Hero onWalkthrough={openWalkthrough} />
-        <Portals />
-        <Journey language={language} onChange={setLanguage} />
-        <TrustAndFaq />
-      </main>
-      <footer>
-        <section className="land-frame land-footer-cta" aria-labelledby="get-started-title">
-          <div>
-            <h2 id="get-started-title">Continue your care journey.</h2>
-            <p>Ask your clinic or platform administrator for an account.</p>
+    <PageLanguage.Provider value={language}>
+      <div ref={page} className="landing" lang={language}>
+        <a className="land-skip" href="#overview">
+          {t("Skip to content")}
+        </a>
+        <Header language={language} onChange={setLanguage} />
+        <main>
+          <Hero onWalkthrough={openWalkthrough} />
+          <Portals />
+          <Journey language={previewLanguage} onChange={setPreviewLanguage} />
+          <TrustAndFaq />
+        </main>
+        <footer>
+          <section className="land-frame land-footer-cta" aria-labelledby="get-started-title">
+            <div>
+              <h2 id="get-started-title">{t("Continue your care journey.")}</h2>
+              <p>{t("Ask your clinic or platform administrator for an account.")}</p>
+            </div>
+            <GetStarted />
+          </section>
+          <div className="land-footer">
+            <div className="land-frame land-footer-grid">
+              <Brand />
+              <nav aria-label={t("Footer navigation")}>
+                {sections.map(([id, label]) => (
+                  <a key={id} href={`#${id}`}>
+                    {t(label)}
+                  </a>
+                ))}
+              </nav>
+              <p>{t("Family CHDR in English, Sinhala and Tamil")}</p>
+            </div>
           </div>
-          <GetStarted />
-        </section>
-        <div className="land-footer">
-          <div className="land-frame land-footer-grid">
-            <Brand />
-            <nav aria-label="Footer navigation">
-              {sections.map(([id, label]) => (
-                <a key={id} href={`#${id}`}>
-                  {label}
-                </a>
-              ))}
-            </nav>
-            <p>Family CHDR in English, Sinhala and Tamil</p>
-          </div>
-        </div>
-      </footer>
-      <Walkthrough dialog={dialog} step={walkthroughStep} onStep={setWalkthroughStep} />
-    </div>
+        </footer>
+        <Walkthrough dialog={dialog} step={walkthroughStep} onStep={setWalkthroughStep} />
+      </div>
+    </PageLanguage.Provider>
   );
 }

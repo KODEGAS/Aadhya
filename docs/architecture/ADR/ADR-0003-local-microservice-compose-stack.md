@@ -10,16 +10,16 @@ The accepted implementation baseline in ADR-0002 uses the IAM service and `demo-
 
 ## Decision
 
-Provide a root Docker Compose stack for local integration. Build and run the web app, IAM, demo compatibility API, maternal-clinical, care-ops, and event-processor applications alongside their dependencies. Route extracted API paths to the owning service through the same-origin web gateway; retain `demo-api` only for paths not yet extracted. Do not configure both implementations as authoritative writers for the same route or record.
+Provide a root Docker Compose stack for local integration. Build and run the web app, IAM, maternal-clinical, care-ops, and event-processor applications alongside their dependencies. Route API paths to the owning service through the same-origin web gateway. Do not run `demo-api` in this stack, and do not copy `record_projection` into a service database.
 
-Give IAM, maternal-clinical, care-ops, event-processor, and the compatibility API separate application databases/roles. Keep the WSO2 FHIR R4 store on its own PostgreSQL database. Use separate Kafka topics for compatibility API events and extracted clinical events. Keep backend, database, broker, and FHIR ports private to Compose networks; publish only the web app on loopback.
+Give IAM, maternal-clinical, care-ops, and event-processor separate application databases and roles. Keep the WSO2 FHIR R4 store on its own PostgreSQL database. Publish clinical and derived incident events on one Kafka topic, `adhya.workspace.clinical.v1`. Keep backend, database, broker, and FHIR ports private to Compose networks; publish only the web app on loopback.
 
 Growth analysis remains opt-in under the `advisory` Compose profile. This topology is a local integration harness; it does not supersede ADR-0001 or ADR-0002, finalize all service contracts, or establish production readiness. Revisit this decision when service extraction contracts and the target deployment architecture are approved.
 
 ## Alternatives considered
 
 - **Run only the modular `demo-api`:** preserves the accepted baseline but does not exercise the extracted service APIs together.
-- **Remove `demo-api` immediately:** rejected because routes are still migrating and unextracted paths need a compatibility owner.
+- **Keep `demo-api` as a second writer:** rejected because maternal clinical and care operations now own the extracted routes, and a second writer would duplicate FHIR records.
 - **Publish every backend port to the host:** rejected because browser access should go through the same-origin gateway and internal services do not need public host ports for this workflow.
 - **Start growth analysis by default:** rejected because it is optional advisory functionality and is not required for the core workspace.
 

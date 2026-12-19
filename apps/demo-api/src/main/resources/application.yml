@@ -41,3 +41,7 @@ adhya:
   ops-db-password: ${ADHYA_OPS_DB_PASSWORD:${ADHYA_DB_PASSWORD:}}
   seed-file: ${ADHYA_FIXTURE_FILE:}
   events-topic: ${ADHYA_EVENTS_TOPIC:adhya.workspace.clinical.v1}
+  chdr-schedule-file: ${ADHYA_CHDR_SCHEDULE_FILE:}
+  clinical-url: ${ADHYA_API_URL:http://127.0.0.1:8083}
+  care-operations-url: ${ADHYA_CARE_OPS_URL:http://127.0.0.1:8085}
+  care-operations-key: ${ADHYA_CARE_OPS_KEY:}

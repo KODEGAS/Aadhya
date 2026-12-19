@@ -19,13 +19,15 @@ export function localPreview(headers: Pick<Headers, "get">) {
   const iam = URL.parse(process.env["ADHYA_PREVIEW_IAM_URL"] ?? "http://127.0.0.1:8081");
   const api = URL.parse(process.env["ADHYA_PREVIEW_API_URL"] ?? "http://127.0.0.1:8080");
   const workspaceIam = URL.parse(process.env["ADHYA_IAM_URL"] ?? "http://127.0.0.1:8081");
-  const workspaceApi = URL.parse(process.env["ADHYA_API_URL"] ?? "http://127.0.0.1:8080");
+  const workspaceClinical = URL.parse(process.env["ADHYA_CLINICAL_URL"] ?? "http://127.0.0.1:8082");
+  const workspaceOps = URL.parse(process.env["ADHYA_CARE_OPS_URL"] ?? "http://127.0.0.1:8083");
   if (
     !web ||
     !iam ||
     !api ||
     !workspaceIam ||
-    !workspaceApi ||
+    !workspaceClinical ||
+    !workspaceOps ||
     ![web, iam, api].every(
       (url) =>
         url.protocol === "http:" &&
@@ -35,8 +37,10 @@ export function localPreview(headers: Pick<Headers, "get">) {
     ) ||
     // Compare ports so the two loopback host aliases cannot point to the same service.
     iam.port === workspaceIam.port ||
-    iam.port === workspaceApi.port ||
-    api.port === workspaceApi.port ||
+    iam.port === workspaceClinical.port ||
+    iam.port === workspaceOps.port ||
+    api.port === workspaceClinical.port ||
+    api.port === workspaceOps.port ||
     api.port === workspaceIam.port
   )
     return null;

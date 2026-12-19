@@ -117,6 +117,10 @@ const actions = {
       { name: "contraception", label: "Family planning note", optional: true },
     ],
   },
+  reschedule: {
+    label: "Reschedule visit",
+    fields: [recordDate, { name: "time", label: "Time", type: "time", value: "09:00" }],
+  },
   appointment: {
     label: "Schedule visit",
     fields: [
@@ -143,12 +147,14 @@ export function ClinicalAction({
   kind,
   patientId,
   pregnancyId,
+  appointmentId,
 }: {
   kind: Kind;
   patientId?: string;
   pregnancyId?: string;
+  appointmentId?: string;
 }) {
-  const { mutate } = useWorkspace();
+  const { mutate, data, identity } = useWorkspace();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -176,10 +182,33 @@ export function ClinicalAction({
           .filter(Boolean);
         break;
       case "appointment":
-        path = "/appointments";
+      case "reschedule": {
+        if (identity.preview) {
+          path = "/appointments";
+          break;
+        }
+        const start = new Date(String(body["date"]) + "T" + String(body["time"]) + ":00+05:30");
+        if (Number.isNaN(start.getTime())) {
+          setError("Select a valid appointment date and time.");
+          return;
+        }
+        const patient = data.clinical.mothers.find((item) => item.id === patientId);
+        if (kind === "appointment" && !patient?.fhirPatientId) {
+          setError("This patient?s clinical record is unavailable.");
+          return;
+        }
+        path =
+          kind === "appointment"
+            ? "/appointments"
+            : ["/appointments", appointmentId, "reschedule"].join("/");
+        body["fhirPatientId"] = patient?.fhirPatientId;
+        body["startsAt"] = start.toISOString();
+        body["endsAt"] = new Date(start.getTime() + 30 * 60_000).toISOString();
+        body["reason"] = body["type"];
         break;
+      }
       case "medication":
-        path = `/patients/${patientId}/medication-requests`;
+        path = identity.preview ? "/medications" : `/patients/${patientId}/medication-requests`;
         body["medication"] = body["name"];
         body["dosage"] = body["dose"];
         body["pregnancyId"] = pregnancyId;

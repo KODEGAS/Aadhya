@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { Notif } from "./rules";
 
 /**
  * Browser-local persistence for CHDR records (no backend yet).
@@ -15,7 +16,7 @@ export interface Base {
   createdAt: string;
   createdBy: string;
   updatedAt?: string;
-  history?: { at: string; by: string; reason: string; before: unknown }[];
+  history?: { at: string; by: string; actorId?: string; reason: string; before: unknown }[];
 }
 
 export interface ChildRec extends Base {
@@ -58,6 +59,7 @@ export interface GrowthRec extends Base {
   intervention?: string;
   observations?: string;
   followUp?: string;
+  reviewRequired?: boolean;
 }
 export interface VaccineRec extends Base {
   code: string;
@@ -114,6 +116,8 @@ export interface AssessmentRec extends Base {
   status: "DRAFT" | "VERIFIED";
   phmVerified?: string;
   moVerified?: string;
+  phmVerifiedAt?: string;
+  moVerifiedAt?: string;
   remarks?: string;
   referral?: "NONE" | "REFERRED" | "COMPLETED";
   followUp?: string;
@@ -123,6 +127,7 @@ export interface DentalRec extends Base {
   date: string;
   teeth: number;
   condition: "HEALTHY" | "UNHEALTHY";
+  status?: "DRAFT" | "VERIFIED";
   phmVerified?: string;
   observations?: string;
   referral?: string;
@@ -146,6 +151,7 @@ export interface SpecialRec extends Base {
   action?: string;
   referral?: string;
   followObs?: string;
+  followUp?: string;
   officer: string;
   condition: "OPEN" | "IMPROVING" | "RESOLVED";
 }
@@ -153,10 +159,24 @@ export interface AuditRec {
   id: string;
   at: string;
   by: string;
-  action: "CREATE" | "UPDATE";
+  action: "CREATE" | "UPDATE" | "VERIFY";
   collection: string;
   recordId: string;
   childId: string;
+}
+
+export interface VaccineForecast {
+  policyVersion: string | null;
+  source: string | null;
+  asOf: string;
+  entries: {
+    code: string;
+    label: string;
+    dose: string;
+    due: string | null;
+    status: "GIVEN" | "DUE" | "OVERDUE" | "SCHEDULED" | "CONDITIONAL" | "WAITING_FOR_PRIOR_DOSE";
+    immunizationId: string | null;
+  }[];
 }
 
 export interface DB {
@@ -172,8 +192,10 @@ export interface DB {
   special: SpecialRec[];
   acks: Record<string, string>;
   audit: AuditRec[];
+  forecasts?: Record<string, VaccineForecast>;
+  reminders?: Notif[];
 }
-export type Collection = Exclude<keyof DB, "acks" | "audit">;
+export type Collection = Exclude<keyof DB, "acks" | "audit" | "forecasts" | "reminders">;
 type RecOf<C extends Collection> = DB[C][number];
 
 const empty = (): DB => ({

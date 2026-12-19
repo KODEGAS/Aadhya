@@ -5,10 +5,8 @@ adapter. Clinical facts represented by FHIR resources remain canonical in WSO2 F
 local journal and projection data must be documented, rebuildable, and keyed by FHIR
 logical IDs.
 
-This first slice provides an independently buildable service and a liveness endpoint.
-Clinical routes, persistence migrations, FHIR profiles, and authorization filters are
-introduced in subsequent extraction steps. Until then, `apps/demo-api` remains the
-authoritative implementation for the integrated workspace.
+The local Compose stack routes maternal, portal, clinic, and report APIs to this service.
+FHIR is the clinical record. PostgreSQL stores the command status and identifier index.
 
 ## Run
 

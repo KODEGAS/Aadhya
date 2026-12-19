@@ -9,19 +9,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
 @Service
-class CareOperations {
+@Profile("!clinical")
+class CareOperations implements Operations {
     private final Store ops;
-    private final ClinicalRecords records;
+    private final ClinicalSource records;
 
-    CareOperations(@Qualifier("opsStore") Store ops, ClinicalRecords records) {
+    CareOperations(@Qualifier("opsStore") Store ops, ClinicalSource records) {
         this.ops = ops;
         this.records = records;
     }
 
-    void seedAlert(JsonNode item) {
+    public void seedAlert(JsonNode item) {
         ops.db().sql("""
             INSERT INTO alert(id,patient_id,severity,title,detail,date,acknowledged_at)
             VALUES (?,?,?,?,?, ?, CASE WHEN ? THEN now() ELSE NULL END)
@@ -31,19 +33,19 @@ class CareOperations {
             Date.valueOf(item.path("date").asText()), item.path("acknowledged").asBoolean()).update();
     }
 
-    List<Map<String, Object>> alerts(Actor actor) {
+    public List<Map<String, Object>> alerts(Actor actor) {
         return ops.db().sql("SELECT * FROM alert ORDER BY date DESC,id LIMIT 300").query((rs, row) -> {
             String patient = rs.getString("patient_id");
             if (!records.canRead(actor, patient)) return null;
             var mother = records.find("mothers", patient);
             return Map.<String, Object>of("id", rs.getString("id"), "patientId", patient,
-                "patientName", mother == null ? "Demo patient" : mother.data().path("name").asText(),
+                "patientName", mother == null ? "Patient" : mother.data().path("name").asText(),
                 "severity", rs.getString("severity"), "title", rs.getString("title"), "detail", rs.getString("detail"),
                 "date", rs.getDate("date").toLocalDate().toString(), "acknowledged", rs.getObject("acknowledged_at") != null);
         }).list().stream().filter(java.util.Objects::nonNull).toList();
     }
 
-    void acknowledgeAlert(String id, Actor actor, String requestId) {
+    public void acknowledgeAlert(String id, Actor actor, String requestId) {
         if (!actor.provider()) throw ApiProblem.forbidden();
         String patient = ops.db().sql("SELECT patient_id FROM alert WHERE id=?")
             .param(id).query(String.class).optional().orElseThrow(ApiProblem::absent);
@@ -56,10 +58,10 @@ class CareOperations {
         });
     }
 
-    void acknowledgeReminder(String key, ClinicalRecords.Record child, Actor actor, String requestId) {
+    public void acknowledgeReminder(String key, ClinicalRecords.Record child, Actor actor, String requestId) {
         if (!actor.midwife()) throw ApiProblem.forbidden();
         records.access(actor, child, "ACKNOWLEDGE", requestId);
-        if (key.length() > 200 || !key.matches("[A-Za-z0-9_.:\\-]+") || !key.contains(child.id()))
+        if (key.length() > 200 || !key.matches("[A-Za-z0-9_.:\\-]+"))
             throw ApiProblem.bad("Invalid reminder key.");
         ops.tx().executeWithoutResult(status -> {
             int changed = ops.db().sql("""
@@ -69,7 +71,17 @@ class CareOperations {
         });
     }
 
-    Map<String, String> reminderAcks(List<String> childIds) {
+    public void deliverReminders(List<CareCalendar.Reminder> reminders, Actor actor) {
+        String audience = actor.mother() ? "MOTHER" : "CARE_TEAM";
+        ops.tx().executeWithoutResult(status -> {
+            for (var reminder : reminders)
+                ops.db().sql("""
+                    INSERT INTO reminder_delivery(scope_id,reminder_key,audience) VALUES(?,?,?) ON CONFLICT DO NOTHING
+                    """).params(reminder.scopeId(),reminder.key(),audience).update();
+        });
+    }
+
+    public Map<String, String> reminderAcks(List<String> childIds) {
         var visible = new LinkedHashMap<String, String>();
         for (String childId : childIds) {
             ops.db().sql("SELECT reminder_key, acknowledged_at FROM reminder_ack WHERE child_id=?").param(childId)
@@ -79,18 +91,18 @@ class CareOperations {
         return visible;
     }
 
-    boolean collected(String medicationId) {
+    public boolean collected(String medicationId) {
         return ops.db().sql("SELECT collected FROM collection_state WHERE prescription_id=?").param(medicationId)
             .query(Boolean.class).optional().orElse(false);
     }
 
-    void seedCollection(String prescription, String patient, boolean collected) {
+    public void seedCollection(String prescription, String patient, boolean collected) {
         ops.db().sql("""
             INSERT INTO collection_state(prescription_id,patient_id,collected) VALUES(?,?,?) ON CONFLICT DO NOTHING
             """).params(prescription, patient, collected).update();
     }
 
-    void collect(ClinicalRecords.Record prescription, boolean collected, Actor actor, String requestId) {
+    public void collect(ClinicalRecords.Record prescription, boolean collected, Actor actor, String requestId) {
         if (!actor.provider() && !actor.midwife()) throw ApiProblem.forbidden();
         check(actor, prescription.mother(), "Medication/" + prescription.id(), requestId);
         ops.tx().executeWithoutResult(status -> {
@@ -127,11 +139,11 @@ class CareOperations {
         });
     }
 
-    int processedEvents() {
+    public int processedEvents() {
         return ops.db().sql("SELECT count(*) FROM processed_event").query(Integer.class).single();
     }
 
-    List<Map<String,Object>> auditLog() {
+    public List<Map<String,Object>> auditLog() {
         return ops.db().sql("SELECT * FROM operations_audit ORDER BY occurred_at DESC LIMIT 200")
             .query((rs,row) -> ClinicalRecords.auditRow(rs)).list();
     }
@@ -144,9 +156,13 @@ class CareOperations {
     }
 
     private void audit(Actor actor, String action, String resource, String outcome, String requestId) {
-        ops.db().sql("""
-            INSERT INTO operations_audit(id,actor_id,actor,role,action,resource,outcome,request_id)
-            VALUES(?,?,?,?,?,?,?,?)
-            """).params(UUID.randomUUID(),actor.id(),actor.name(),actor.role(),action,resource,outcome,requestId).update();
+        ops.tx().executeWithoutResult(status -> {
+            UUID id = UUID.randomUUID();
+            ops.db().sql("""
+                INSERT INTO operations_audit(id,actor_id,actor,role,action,resource,outcome,request_id)
+                VALUES(?,?,?,?,?,?,?,?)
+                """).params(id,actor.id(),actor.name(),actor.role(),action,resource,outcome,requestId).update();
+            FhirAuditDelivery.enqueue(ops, id, "care-operations", actor, action, resource, outcome, requestId);
+        });
     }
 }

@@ -26,12 +26,7 @@ import type {
   User,
 } from "@/lib/demo/fixtures";
 import type { Identity } from "@/app/session";
-import {
-  payloadObject,
-  type CareAppointmentRecord,
-  type MedicationCollectionRecord,
-  type MedicationRequestRecord,
-} from "@/lib/api/types";
+import { type CareAppointmentRecord, type MedicationCollectionRecord } from "@/lib/api/types";
 
 type ClinicalData = {
   mothers: Mother[];
@@ -111,6 +106,7 @@ export class WorkspaceApiError extends Error {
   constructor(
     message: string,
     public readonly status: number,
+    public readonly requestId?: string,
   ) {
     super(message);
   }
@@ -134,6 +130,7 @@ export async function api<T>(
     throw new WorkspaceApiError(
       data?.message || data?.detail || "Adhya could not complete this request.",
       response.status,
+      response.headers.get("x-request-id") ?? undefined,
     );
   }
   return data as T;
@@ -165,81 +162,99 @@ export function WorkspaceProvider({
   const refresh = useCallback(async () => {
     const version = ++sequence.current;
     try {
-      const patientId = identity.patientId;
+      const preview = identity.preview;
       const [
         workspace,
         alerts,
         accounts,
         identityAudit,
+        opsAudit,
         careAppointments,
-        medicationRequests,
         medicationCollections,
+        reminderState,
       ] = await Promise.all([
         api<Workspace>("/portal/summary"),
         api<Alert[]>("/alerts"),
         role === "ADMIN" ? api<User[]>("/admin/users") : Promise.resolve([]),
         role === "ADMIN" ? api<AuditEntry[]>("/admin/iam-audit") : Promise.resolve([]),
-        api<CareAppointmentRecord[]>("/appointments"),
-        patientId
-          ? api<MedicationRequestRecord[]>(
-              `/patients/${encodeURIComponent(patientId)}/medication-requests`,
-            ).catch(() => [])
-          : Promise.resolve([] as MedicationRequestRecord[]),
-        api<MedicationCollectionRecord[]>("/medication-collections").catch(() => []),
+        role === "ADMIN" && !preview ? api<AuditEntry[]>("/admin/audit-logs") : Promise.resolve([]),
+        !preview && role !== "ADMIN"
+          ? api<CareAppointmentRecord[]>("/appointments")
+          : Promise.resolve([]),
+        !preview && role !== "ADMIN"
+          ? api<MedicationCollectionRecord[]>("/medication-collections")
+          : Promise.resolve([]),
+        !preview && role !== "ADMIN"
+          ? api<Pick<DB, "reminders" | "acks">>("/notifications/reminders")
+          : Promise.resolve(null),
       ]);
       if (version !== sequence.current) return;
-      const audit = [...workspace.audit, ...identityAudit].sort(
+      const audit = [...workspace.audit, ...identityAudit, ...opsAudit].sort(
         (a, b) => Date.parse(b.at) - Date.parse(a.at),
       );
-      const migratedAppointments: Appointment[] = careAppointments.map((item) => ({
-        id: item.id,
-        patientId: item.fhir_patient_id ?? item.patientId ?? "",
-        patientName: "",
-        date: (item.starts_at ?? item.date ?? "").slice(0, 10),
-        time: item.time ?? (item.starts_at ?? "").slice(11, 16),
-        type: item.reason || item.type || "Clinic appointment",
-        clinic: item.clinic ?? "Care clinic",
-        provider: "Care team",
-        status:
-          item.status === "COMPLETED"
-            ? "COMPLETED"
-            : item.status === "CANCELLED"
-              ? "CANCELLED"
-              : item.status === "NO_SHOW"
-                ? "MISSED"
-                : "SCHEDULED",
-      }));
-      const migratedMedications: Medication[] = medicationRequests.map((item) => {
-        const payload = payloadObject(item.payload);
-        const collection = medicationCollections.find(
-          (entry) => entry.medication_request_fhir_id === item.fhir_resource_id,
+      const migratedAppointments: Appointment[] = careAppointments.map((item) => {
+        const mother = workspace.clinical.mothers.find(
+          (entry) => entry.fhirPatientId === item.fhir_patient_id,
         );
+        const starts = new Date(item.starts_at ?? "");
+        const localTime = new Intl.DateTimeFormat("en-GB", {
+          timeZone: "Asia/Colombo",
+          hour: "2-digit",
+          minute: "2-digit",
+          hourCycle: "h23",
+        });
+        const localDate = new Intl.DateTimeFormat("sv-SE", {
+          timeZone: "Asia/Colombo",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        });
         return {
           id: item.id,
-          patientId: item.subject_fhir_id,
-          name: String(payload["medication"] ?? "Medication"),
-          dose: String(payload["dosage"] ?? "As directed"),
-          frequency: String(payload["frequency"] ?? "As directed"),
-          start: String(payload["start"] ?? new Date().toISOString().slice(0, 10)),
-          end: String(payload["end"] ?? new Date().toISOString().slice(0, 10)),
+          patientId: mother?.id ?? item.fhir_patient_id ?? "",
+          patientName: mother?.name ?? "",
+          date: Number.isNaN(starts.getTime()) ? "" : localDate.format(starts),
+          time: Number.isNaN(starts.getTime()) ? "" : localTime.format(starts),
+          type: item.reason || item.type || "Clinic appointment",
+          clinic: item.clinic ?? "Care clinic",
+          provider: "Care team",
+          status:
+            item.status === "COMPLETED"
+              ? "COMPLETED"
+              : item.status === "CANCELLED"
+                ? "CANCELLED"
+                : item.status === "NO_SHOW"
+                  ? "MISSED"
+                  : "SCHEDULED",
+        };
+      });
+      const migratedMedications: Medication[] = workspace.clinical.medications.map((item) => {
+        const collection = medicationCollections.find(
+          (entry) => entry.medication_request_fhir_id === item.fhirRequestId,
+        );
+        return {
+          ...item,
           collected: collection?.status === "COLLECTED",
-          fhirRequestId: item.fhir_resource_id,
-          ...(collection?.id ? { collectionId: collection.id } : {}),
-          ...(collection?.status ? { collectionStatus: collection.status } : {}),
+          ...(collection
+            ? { collectionId: collection.id, collectionStatus: collection.status }
+            : {}),
         };
       });
       setData({
         ...workspace,
         clinical: {
           ...workspace.clinical,
-          appointments: migratedAppointments.length
-            ? migratedAppointments
-            : workspace.clinical.appointments,
-          medications: migratedMedications.length
-            ? migratedMedications
-            : workspace.clinical.medications,
+          appointments: preview ? workspace.clinical.appointments : migratedAppointments,
+          medications: preview ? workspace.clinical.medications : migratedMedications,
           medicationCollections,
         },
+        chdr: reminderState
+          ? {
+              ...workspace.chdr,
+              reminders: [...(workspace.chdr.reminders ?? []), ...(reminderState.reminders ?? [])],
+              acks: reminderState.acks,
+            }
+          : workspace.chdr,
         alerts,
         audit,
         users: accounts,
@@ -251,7 +266,12 @@ export function WorkspaceProvider({
         setData(initial);
         window.location.replace("/login");
       }
-      setFault(error instanceof Error ? error.message : "Could not load the workspace.");
+      const message = error instanceof Error ? error.message : "Could not load the workspace.";
+      setFault(
+        error instanceof WorkspaceApiError && error.requestId
+          ? `${message} Request ID ${error.requestId}.`
+          : message,
+      );
       throw error;
     } finally {
       if (version === sequence.current) setBusy(false);
@@ -273,6 +293,8 @@ export function WorkspaceProvider({
   useEffect(() => {
     void refresh().catch(() => {});
     return () => {
+      // Invalidate the latest refresh, including requests started after this effect.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       sequence.current++;
     };
   }, [refresh]);
@@ -317,7 +339,26 @@ export function useChdr() {
       ),
     correctGrowth: (childId: string, recordId: string, patch: object) =>
       mutate(`/children/${childId}/growth/${recordId}`, "PATCH", patch),
-    acknowledge: (childId: string, key: string) =>
-      mutate(`/children/${childId}/reminders/acknowledge`, "POST", { key }),
+    revise: (
+      childId: string,
+      kind: Exclude<Collection, "children">,
+      recordId: string,
+      patch: object,
+      verification = false,
+    ) =>
+      mutate(
+        `/children/${childId}/${childPaths[kind]}/${recordId}${verification ? "/verify" : ""}`,
+        "PATCH",
+        patch,
+      ),
+    publishForecast: (childId: string) => mutate(`/children/${childId}/vaccine-forecast`, "POST"),
+    acknowledge: (childId: string, key: string, appointmentId?: string) =>
+      mutate(
+        appointmentId
+          ? `/appointments/${appointmentId}/reminders/acknowledge`
+          : `/children/${childId}/reminders/acknowledge`,
+        "POST",
+        { key },
+      ),
   };
 }

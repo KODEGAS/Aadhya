@@ -14,7 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 class FhirCapabilityService {
-    private static final Set<String> REQUIRED = Set.of("Patient", "Appointment", "Encounter", "MedicationRequest", "MedicationDispense", "QuestionnaireResponse", "Observation", "Immunization", "Provenance", "AuditEvent");
+    private static final Set<String> REQUIRED = Set.of("Patient", "Appointment", "Encounter", "MedicationRequest", "MedicationDispense", "QuestionnaireResponse", "Observation", "Immunization", "ImmunizationRecommendation", "Condition", "EpisodeOfCare", "DiagnosticReport", "Provenance", "AuditEvent", "Organization", "Location");
     private final RestClient client;
     private volatile JsonNode capability;
 
@@ -27,7 +27,8 @@ class FhirCapabilityService {
     synchronized JsonNode validate() {
         try {
             JsonNode metadata = client.get().uri("/metadata").retrieve().body(JsonNode.class);
-            if (metadata == null || !"CapabilityStatement".equals(metadata.path("resourceType").asText()))
+            if (metadata == null || !"CapabilityStatement".equals(metadata.path("resourceType").asText())
+                || !"4.0.1".equals(metadata.path("fhirVersion").asText()))
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "FHIR CapabilityStatement is unavailable.");
             var resources = metadata.path("rest").path(0).path("resource");
             var supported = new java.util.HashSet<String>();

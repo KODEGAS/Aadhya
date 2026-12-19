@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -64,7 +65,7 @@ class ClinicalOriginTests {
         assertThat(patient.path("meta").path("source").asText()).isEqualTo("urn:adhya:maternal-clinical:mother-key-1");
         ObjectNode provenance = fhir.read("Provenance", "provenance-mother-" + id);
         assertThat(provenance.path("target").path(0).path("reference").asText()).isEqualTo("Patient/mother-" + id);
-        assertThat(provenance.path("agent").path(0).path("who").path("reference").asText()).isEqualTo("Practitioner/doc-1");
+        assertThat(provenance.path("agent").path(0).path("who").path("identifier").path("value").asText()).isEqualTo("doc-1");
         assertThat(provenance.path("entity").path(0).path("what").path("reference").asText())
             .isEqualTo("urn:adhya:maternal-clinical:mother-key-1");
     }
@@ -100,6 +101,76 @@ class ClinicalOriginTests {
         when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
             "doc-2", "Dr Other", "DOCTOR", "Clinic B", ""));
         mvc.perform(get("/api/v1/patients/mothers/" + id)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void growthCorrectionKeepsOneObservationAndAddsProvenance() throws Exception {
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "phm-1", "Synthetic Midwife", "MIDWIFE", "Clinic A", ""));
+        MvcResult child = mvc.perform(post("/api/v1/children")
+                .header("Idempotency-Key", "child-key-1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Synthetic Child\",\"dob\":\"2024-01-01\",\"sex\":\"F\"}"))
+            .andExpect(status().isCreated())
+            .andReturn();
+        String childId = json.readTree(child.getResponse().getContentAsString()).path("id").asText();
+        MvcResult growth = mvc.perform(post("/api/v1/children/" + childId + "/growth")
+                .header("Idempotency-Key", "growth-key-1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"date\":\"2024-06-01\",\"weightKg\":6.4,\"method\":\"RECUMBENT\"}"))
+            .andExpect(status().isCreated())
+            .andReturn();
+        String growthId = json.readTree(growth.getResponse().getContentAsString()).path("id").asText();
+        mvc.perform(patch("/api/v1/children/" + childId + "/growth/" + growthId)
+                .header("Idempotency-Key", "growth-fix-1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"date\":\"2024-06-01\",\"weightKg\":6.6,\"version\":1,\"reason\":\"Corrected synthetic weight\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.weightKg").value(6.6))
+            .andExpect(jsonPath("$.lastCorrectionReason").value("Corrected synthetic weight"));
+        String observationId = "growth-" + growthId;
+        assertThat(fhir.read("Observation", observationId)).isNotNull();
+        assertThat(fhir.read("Provenance", "provenance-" + observationId)).isNotNull();
+        assertThat(fhir.saved()).anyMatch(resource -> "Provenance".equals(resource.path("resourceType").asText())
+            && "Corrected synthetic weight".equals(resource.path("reason").path(0).path("text").asText()));
+        assertThat(fhir.saved().stream().filter(resource -> "Observation".equals(resource.path("resourceType").asText())).count())
+            .isEqualTo(1);
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_record", Integer.class)).isZero();
+    }
+
+    @Test
+    void registrationKeepsThePatientFromDelivery() throws Exception {
+        MvcResult mother = postMother("""
+            {"name":"Synthetic Mother","dob":"1990-01-01","opd":"M3-REGISTRY"}
+            """, "registry-mother");
+        String maternalId = json.readTree(mother.getResponse().getContentAsString()).path("id").asText();
+        MvcResult episode = mvc.perform(post("/api/v1/patients/mothers/" + maternalId + "/pregnancies")
+                .header("Idempotency-Key", "registry-episode")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"lmp\":\"2024-01-01\"}"))
+            .andExpect(status().isCreated()).andReturn();
+        String pregnancyId = json.readTree(episode.getResponse().getContentAsString()).path("id").asText();
+        MvcResult delivery = mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/delivery")
+                .header("Idempotency-Key", "registry-delivery").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"date":"2024-10-01","baby":{"name":"Synthetic Child","sex":"F","weightKg":3.1}}
+                    """))
+            .andExpect(status().isCreated()).andReturn();
+        String childId = json.readTree(delivery.getResponse().getContentAsString()).path("data").path("childId").asText();
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "phm-registry", "Synthetic Midwife", "MIDWIFE", "Clinic A", ""));
+        String registration = """
+            {"existingChildId":"%s","motherId":"%s","name":"Synthetic Child",
+             "dob":"2024-10-01","sex":"F","regNo":"CHDR-REGISTRY"}
+            """.formatted(childId, maternalId);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(post("/api/v1/children").header("Idempotency-Key", "registry-complete")
+                    .contentType(MediaType.APPLICATION_JSON).content(registration))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(childId))
+                .andExpect(jsonPath("$.pregnancyId").value(pregnancyId));
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index WHERE kind='child'", Integer.class)).isEqualTo(1);
+        assertThat(fhir.read("Patient", "child-" + childId).path("identifier").path(0).path("value").asText())
+            .isEqualTo("CHDR-REGISTRY");
     }
 
     private MvcResult postMother(String body, String key) throws Exception {

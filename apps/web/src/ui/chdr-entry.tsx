@@ -96,6 +96,8 @@ export function ChildEntry({
   const { db, create: insert } = useChdr();
   const { identity } = useWorkspace();
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const parent = identity.role === "PATIENT";
   const [screening, setScreening] = useState<AssessmentRec["kind"]>("vision");
   const [slot, setSlot] = useState(1);
   const childId = child.id;
@@ -125,6 +127,8 @@ export function ChildEntry({
     const base = { childId, date: recordDate };
     const notes = value("notes");
     const followUp = value("followUp");
+    setSaving(true);
+    setError("");
     try {
       switch (section) {
         case "vaccines": {
@@ -139,6 +143,9 @@ export function ChildEntry({
             code,
             batch,
             officer: identity.name,
+            ...(value("aefi") && { aefi: value("aefi") }),
+            ...(value("scar") === "PRESENT" && { bcgScar: "PRESENT" }),
+            ...(value("scar") === "ABSENT" && { bcgScar: "ABSENT" }),
             ...(notes && { remarks: notes }),
           });
           break;
@@ -159,6 +166,9 @@ export function ChildEntry({
             ebf: value("ebf") === "YES" ? "YES" : "NO",
             attachment: value("attachment") === "GOOD" ? "GOOD" : "POOR",
             ...(value("temperature") && { tempC: Number(value("temperature")) }),
+            ...(value("complications") && { complications: value("complications") }),
+            ...(value("nextClinic") && { nextClinic: value("nextClinic") }),
+            ...(value("nextEducation") && { nextEducation: value("nextEducation") }),
             ...(notes && { recommendations: notes }),
           });
           break;
@@ -170,6 +180,10 @@ export function ChildEntry({
             ebf: value("ebf") === "YES" ? "YES" : "NO",
             cf: value("cf") === "YES" ? "YES" : "NO",
             familyFood: value("familyFood") === "YES" ? "YES" : "NO",
+            ...(value("cfStartMonths") && { cfStartMonths: Number(value("cfStartMonths")) }),
+            ...(value("cfStartDays") && { cfStartDays: Number(value("cfStartDays")) }),
+            ...(value("bfStopYears") && { bfStopYears: Number(value("bfStopYears")) }),
+            ...(value("bfStopMonths") && { bfStopMonths: Number(value("bfStopMonths")) }),
             ...(notes && { remarks: notes }),
           });
           break;
@@ -192,7 +206,7 @@ export function ChildEntry({
             ...base,
             kind: screening,
             slot,
-            observer: "PHM",
+            observer: parent ? "PARENT" : "PHM",
             status: "DRAFT",
             answers: Object.fromEntries(
               questions.map(({ id }) => {
@@ -201,7 +215,7 @@ export function ChildEntry({
               }),
             ),
             ...(notes && { remarks: notes }),
-            ...(followUp && { followUp }),
+            ...(!parent && followUp && { followUp }),
           });
           break;
         case "dental":
@@ -211,6 +225,7 @@ export function ChildEntry({
             teeth: Number(value("teeth")),
             condition: value("condition") === "HEALTHY" ? "HEALTHY" : "UNHEALTHY",
             ...(notes && { observations: notes }),
+            ...(value("referral") && { referral: value("referral") }),
             ...(followUp && { followUp }),
           });
           break;
@@ -220,19 +235,34 @@ export function ChildEntry({
             code: value("code"),
             description: value("concern"),
             identified: recordDate,
-            visitDates: [],
-            status: value("status") === "MONITORING" ? "MONITORING" : "OPEN",
+            visitDates: value("visitDate") ? [value("visitDate")] : [],
+            status:
+              value("status") === "RESOLVED"
+                ? "RESOLVED"
+                : value("status") === "MONITORING"
+                  ? "MONITORING"
+                  : "OPEN",
             ...(notes && { action: notes }),
             ...(followUp && { followUp }),
+            ...(value("followUpResult") && { followUpResult: value("followUpResult") }),
           });
           break;
         case "special":
           await insert("special", {
             ...base,
             concern: value("concern"),
-            condition: value("condition") === "IMPROVING" ? "IMPROVING" : "OPEN",
+            condition:
+              value("condition") === "RESOLVED"
+                ? "RESOLVED"
+                : value("condition") === "IMPROVING"
+                  ? "IMPROVING"
+                  : "OPEN",
             officer: identity.name,
             ...(value("reason") && { reason: value("reason") }),
+            ...(value("abnormal") && { abnormal: value("abnormal") }),
+            ...(value("referral") && { referral: value("referral") }),
+            ...(value("followObs") && { followObs: value("followObs") }),
+            ...(followUp && { followUp }),
             ...(notes && { action: notes }),
           });
           break;
@@ -240,11 +270,17 @@ export function ChildEntry({
       onClose();
     } catch (error) {
       setError(error instanceof Error ? error.message : "Couldn’t save this entry. Try again.");
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
-    <Drawer title={entryTitles[section]} description={child.name} onClose={onClose}>
+    <Drawer
+      title={parent ? "Submit screening answers" : entryTitles[section]}
+      description={child.name}
+      onClose={onClose}
+    >
       {noOptions ? (
         <p className="muted">All entries in this register have been recorded.</p>
       ) : (
@@ -268,6 +304,15 @@ export function ChildEntry({
                 options={doses.map((item) => [item.code, `${item.vaccine} · ${item.dose}`])}
               />
               <Text name="batch" label="Batch number" required />
+              <Text name="aefi" label="Recorded adverse event" />
+              <label>
+                BCG scar
+                <select name="scar">
+                  <option value="">Unspecified</option>
+                  <option value="PRESENT">Present</option>
+                  <option value="ABSENT">Absent</option>
+                </select>
+              </label>
             </>
           )}
           {section === "visits" && (
@@ -299,6 +344,15 @@ export function ChildEntry({
                 />
               </div>
               <Select name="ebf" label="Exclusive breastfeeding" options={yesNo} />
+              <Text name="complications" label="Complications" />
+              <label>
+                Next clinic date
+                <input name="nextClinic" type="date" />
+              </label>
+              <label>
+                Next education date
+                <input name="nextEducation" type="date" />
+              </label>
             </>
           )}
           {section === "feeding" && (
@@ -311,6 +365,24 @@ export function ChildEntry({
               <Select name="ebf" label="Exclusive breastfeeding" options={yesNo} />
               <Select name="cf" label="Complementary feeding" options={yesNo} />
               <Select name="familyFood" label="Family foods" options={yesNo} />
+              <div className="form-grid">
+                <label>
+                  Complementary feeding start (months)
+                  <input name="cfStartMonths" type="number" min={0} max={60} />
+                </label>
+                <label>
+                  Additional days
+                  <input name="cfStartDays" type="number" min={0} max={30} />
+                </label>
+                <label>
+                  Breastfeeding stop (years)
+                  <input name="bfStopYears" type="number" min={0} max={5} />
+                </label>
+                <label>
+                  Additional months
+                  <input name="bfStopMonths" type="number" min={0} max={11} />
+                </label>
+              </div>
             </>
           )}
           {section === "supplements" && (
@@ -389,6 +461,7 @@ export function ChildEntry({
                   ["UNHEALTHY", "Needs review"],
                 ]}
               />
+              <Text name="referral" label="Referral" />
             </>
           )}
           {section === "risks" && (
@@ -401,30 +474,41 @@ export function ChildEntry({
                 options={[
                   ["OPEN", "Open"],
                   ["MONITORING", "Monitoring"],
+                  ["RESOLVED", "Resolved"],
                 ]}
               />
+              <label>
+                Latest follow-up visit
+                <input name="visitDate" type="date" max={careDate()} />
+              </label>
+              <Text name="followUpResult" label="Follow-up result" />
             </>
           )}
           {section === "special" && (
             <>
               <Text name="concern" label="Concern" required />
               <Text name="reason" label="Reason" />
+              <Text name="abnormal" label="Finding" />
+              <Text name="referral" label="Referral" />
+              <Text name="followObs" label="Follow-up observations" />
               <Select
                 name="condition"
                 label="Condition"
                 options={[
                   ["OPEN", "Open"],
                   ["IMPROVING", "Improving"],
+                  ["RESOLVED", "Resolved"],
                 ]}
               />
             </>
           )}
-          {["supplements", "screening", "dental", "risks"].includes(section) && (
-            <label>
-              {section === "supplements" ? "Next due" : "Follow-up date"}
-              <input name="followUp" type="date" min={child.dob} />
-            </label>
-          )}
+          {!parent &&
+            ["supplements", "screening", "dental", "risks", "special"].includes(section) && (
+              <label>
+                {section === "supplements" ? "Next due" : "Follow-up date"}
+                <input name="followUp" type="date" min={child.dob} />
+              </label>
+            )}
           <label>
             {section === "risks" || section === "special" ? "Action taken" : "Notes"}
             <textarea name="notes" rows={2} />
@@ -438,9 +522,9 @@ export function ChildEntry({
             <button type="button" className="button secondary" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="button primary">
+            <button type="submit" className="button primary" disabled={saving}>
               <CheckIcon />
-              Save entry
+              {saving ? "Saving…" : parent ? "Submit answers" : "Save entry"}
             </button>
           </div>
         </form>

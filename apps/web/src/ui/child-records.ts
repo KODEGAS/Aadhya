@@ -25,7 +25,8 @@ export function recordedVisits(child: ChildRec, db: DB) {
 }
 
 export function childReminders(db: DB) {
+  if (db.reminders) return db.reminders.filter((item) => !db.acks[item.key]);
   return notifications(db, careToday()).filter(
-    (item) => item.type === "FOLLOW_UP" || item.type === "SUPPLEMENT_DUE",
+    (item) => (item.type === "FOLLOW_UP" || item.type === "SUPPLEMENT_DUE") && !db.acks[item.key],
   );
 }

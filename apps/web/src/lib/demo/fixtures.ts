@@ -9,6 +9,7 @@ export const DEMO_TODAY = parseISO("2026-11-04");
 
 export interface Mother {
   id: string;
+  fhirPatientId?: string;
   opd: string;
   name: string;
   dob: string;
@@ -65,6 +66,7 @@ export interface Medication {
   end: string;
   collected: boolean;
   fhirRequestId?: string;
+  fhirPatientId?: string;
   collectionId?: string;
   collectionStatus?: string;
 }

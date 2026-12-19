@@ -1,0 +1,260 @@
+package com.adhya.careops;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class CareOpsOriginTests {
+    @Autowired MockMvc mvc;
+    @Autowired MemoryOpsFhirStore fhir;
+    @Autowired JdbcTemplate db;
+    @Autowired ObjectMapper json;
+    @MockitoBean CareOpsActorContext actors;
+    @MockitoBean ClinicalWorkspaceClient childReminders;
+
+    @BeforeEach
+    void clinic() {
+        fhir.clear();
+        db.update("DELETE FROM ops_command");
+        db.update("DELETE FROM reminder_ack");
+        db.update("DELETE FROM appointment_workflow");
+        db.update("DELETE FROM medication_collection");
+        db.update("DELETE FROM operations_audit");
+        db.update("DELETE FROM operational_alert");
+        db.update("DELETE FROM operational_patient");
+        var patient = json.createObjectNode().put("resourceType", "Patient").put("id", "patient-1");
+        patient.putObject("meta").putArray("tag").addObject()
+            .put("system", CareOpsFhirAdapter.SYSTEM + "clinic").put("code", "Clinic A");
+        fhir.put(patient);
+        var prescription = json.createObjectNode().put("resourceType", "MedicationRequest").put("id", "request-1");
+        prescription.putObject("subject").put("reference", "Patient/patient-1");
+        prescription.putObject("medicationCodeableConcept").put("text", "Synthetic item");
+        fhir.put(prescription);
+        when(childReminders.read(any())).thenReturn(json.createArrayNode().add(json.createObjectNode()
+            .put("childId", "child-1").put("key", "vax-due-child-1-bcg")));
+        when(actors.identity(any())).thenReturn(new CareOpsActorContext.Actor(
+            "doc-1", "Dr Synthetic", "DOCTOR", "Clinic A", ""));
+    }
+
+    @Test
+    void repeatedAppointmentCreateKeepsOneAppointmentAndProvenance() throws Exception {
+        String body = appointmentBody("Synthetic visit");
+        MvcResult created = postAppointment(body, "appt-key-1");
+        postAppointment(body, "appt-key-1");
+        String id = json.readTree(created.getResponse().getContentAsString()).path("id").asText();
+        String fhirId = "appointment-" + id;
+
+        assertThat(count("Appointment")).isEqualTo(1);
+        assertThat(count("Provenance")).isEqualTo(1);
+        assertThat(db.queryForObject("SELECT count(*) FROM appointment_workflow", Integer.class)).isEqualTo(1);
+
+        ObjectNode appointment = fhir.read("Appointment", fhirId);
+        assertThat(appointment.path("status").asText()).isEqualTo("booked");
+        assertThat(appointment.path("meta").path("source").asText()).isEqualTo("urn:adhya:care-ops:appt-key-1");
+        ObjectNode provenance = fhir.saved().stream()
+            .filter(resource -> "Provenance".equals(resource.path("resourceType").asText()))
+            .findFirst().orElseThrow();
+        assertThat(provenance.path("target").path(0).path("reference").asText()).isEqualTo("Appointment/" + fhirId);
+        assertThat(provenance.path("agent").path(0).path("who").path("identifier").path("value").asText()).isEqualTo("doc-1");
+        assertThat(provenance.path("entity").path(0).path("what").path("reference").asText()).isEqualTo("urn:adhya:care-ops:appt-key-1");
+    }
+
+    @Test
+    void differentAppointmentBodyForTheSameKeyConflicts() throws Exception {
+        postAppointment(appointmentBody("Synthetic visit"), "appt-key-2");
+        mvc.perform(post("/api/v1/appointments")
+                .header("Idempotency-Key", "appt-key-2")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(appointmentBody("Different visit")))
+            .andExpect(status().isConflict());
+        assertThat(count("Appointment")).isEqualTo(1);
+    }
+
+    @Test
+    void statusChangeUpdatesTheSameAppointment() throws Exception {
+        MvcResult created = postAppointment(appointmentBody("Synthetic visit"), "appt-key-3");
+        String id = json.readTree(created.getResponse().getContentAsString()).path("id").asText();
+        String fhirId = "appointment-" + id;
+
+        mvc.perform(post("/api/v1/appointments/" + id + "/cancel").header("Idempotency-Key", "cancel-1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("CANCELLED"));
+        mvc.perform(post("/api/v1/appointments/" + id + "/cancel").header("Idempotency-Key", "cancel-2"))
+            .andExpect(status().isOk());
+
+        assertThat(count("Appointment")).isEqualTo(1);
+        assertThat(count("Provenance")).isEqualTo(2);
+        assertThat(fhir.read("Appointment", fhirId).path("status").asText()).isEqualTo("cancelled");
+        assertThat(fhir.saved().stream().filter(resource -> "Provenance".equals(resource.path("resourceType").asText()))
+            .anyMatch(resource -> "Appointment status CANCELLED".equals(resource.path("reason").path(0).path("text").asText()))).isTrue();
+    }
+
+    @Test
+    void otherClinicCannotChangeTheAppointment() throws Exception {
+        MvcResult created = postAppointment(appointmentBody("Synthetic visit"), "appt-key-4");
+        String id = json.readTree(created.getResponse().getContentAsString()).path("id").asText();
+        when(actors.identity(any())).thenReturn(new CareOpsActorContext.Actor(
+            "doc-2", "Dr Other", "DOCTOR", "Clinic B", ""));
+        mvc.perform(post("/api/v1/appointments/" + id + "/cancel").header("Idempotency-Key", "cancel-other"))
+            .andExpect(status().isForbidden());
+        assertThat(fhir.read("Appointment", "appointment-" + id).path("status").asText()).isEqualTo("booked");
+    }
+
+    @Test
+    void collectionStoresTheSlotAndCollectWritesOneDispense() throws Exception {
+        String body = """
+            {"fhirPatientId":"patient-1","medicationRequestFhirId":"request-1","slotStart":"2026-12-20T10:00:00Z","slotEnd":"2026-12-20T10:30:00Z"}
+            """;
+        assertThat(count("MedicationDispense")).isZero();
+        MvcResult booked = mvc.perform(post("/api/v1/medication-collections")
+                .header("Idempotency-Key", "slot-1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.status").value("BOOKED"))
+            .andReturn();
+        assertThat(count("MedicationDispense")).isZero();
+        assertThat(count("Provenance")).isZero();
+        String id = json.readTree(booked.getResponse().getContentAsString()).path("id").asText();
+
+        mvc.perform(post("/api/v1/medication-collections/" + id + "/collect").header("Idempotency-Key", "collect-1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("COLLECTED"))
+            .andExpect(jsonPath("$.medication_dispense_fhir_id").value("dispense-" + id));
+        mvc.perform(post("/api/v1/medication-collections/" + id + "/collect").header("Idempotency-Key", "collect-2"))
+            .andExpect(status().isOk());
+
+        assertThat(count("MedicationDispense")).isEqualTo(1);
+        assertThat(count("Provenance")).isEqualTo(1);
+        ObjectNode dispense = fhir.read("MedicationDispense", "dispense-" + id);
+        assertThat(dispense.path("medicationCodeableConcept").path("text").asText()).isEqualTo("Synthetic item");
+        assertThat(dispense.has("dosageInstruction")).isFalse();
+        assertThat(dispense.path("authorizingPrescription").path(0).path("reference").asText()).isEqualTo("MedicationRequest/request-1");
+        assertThat(dispense.path("meta").path("source").asText()).isEqualTo("urn:adhya:care-ops:collect-1");
+    }
+
+    @Test
+    void reminderAcknowledgementStaysOperational() throws Exception {
+        when(actors.identity(any())).thenReturn(new CareOpsActorContext.Actor(
+            "phm-1", "Synthetic Midwife", "MIDWIFE", "Clinic A", ""));
+        mvc.perform(post("/api/v1/children/child-1/reminders/acknowledge")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"key\":\"vax-due-child-1-bcg\"}"))
+            .andExpect(status().isNoContent());
+        mvc.perform(post("/api/v1/children/child-1/reminders/acknowledge")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"key\":\"vax-due-child-1-bcg\"}"))
+            .andExpect(status().isNoContent());
+        assertThat(db.queryForObject("SELECT count(*) FROM reminder_ack", Integer.class)).isEqualTo(1);
+        assertThat(count("Provenance")).isZero();
+        when(actors.identity(any())).thenReturn(new CareOpsActorContext.Actor(
+            "mother-1", "Synthetic Mother", "PATIENT", "Clinic A", "patient-1"));
+        mvc.perform(post("/api/v1/children/child-1/reminders/acknowledge")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"key\":\"vax-due-child-1-bcg\"}"))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void notificationStreamIsServedByCareOperations() throws Exception {
+        db.update("INSERT INTO operational_patient(patient_id,clinic,name) VALUES(?,?,?)", "patient-1", "Clinic A", "Synthetic Mother");
+        db.update("INSERT INTO operational_alert(id,patient_id,severity,title,detail,source_event_id,occurred_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+            "alert-1", "patient-1", "WARNING", "Synthetic review", "Synthetic detail", UUID.randomUUID());
+        MvcResult async = mvc.perform(get("/api/v1/notifications/stream"))
+            .andExpect(request().asyncStarted())
+            .andReturn();
+        mvc.perform(asyncDispatch(async))
+            .andExpect(status().isOk())
+            .andExpect(content().string(org.hamcrest.Matchers.containsString("Synthetic review")))
+            .andExpect(content().string(org.hamcrest.Matchers.containsString("event:alerts")));
+    }
+
+    @Test
+    void bookingCompletionCanRetryAfterTheClinicalHandoffFails() throws Exception {
+        MvcResult created = postAppointment(appointmentBody("Synthetic visit"), "handoff-booking");
+        String id = json.readTree(created.getResponse().getContentAsString()).path("id").asText();
+        String fhirId = "appointment-" + id;
+        org.mockito.Mockito.doThrow(new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "Synthetic outage"))
+            .doNothing().when(childReminders).recordVisit(org.mockito.ArgumentMatchers.eq(fhirId), any());
+        String path = "/api/v1/appointments/" + id + "/complete";
+        mvc.perform(post(path).header("Idempotency-Key", "handoff-complete"))
+            .andExpect(status().isServiceUnavailable());
+        assertThat(db.queryForObject("SELECT status FROM appointment_workflow WHERE id=?", String.class, id))
+            .isEqualTo("BOOKED");
+        mvc.perform(post(path).header("Idempotency-Key", "handoff-complete"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+        mvc.perform(post(path).header("Idempotency-Key", "handoff-complete"))
+            .andExpect(status().isOk());
+        org.mockito.Mockito.verify(childReminders, org.mockito.Mockito.times(2))
+            .recordVisit(org.mockito.ArgumentMatchers.eq(fhirId), any());
+        assertThat(count("Appointment")).isEqualTo(1);
+        assertThat(db.queryForObject("SELECT count(*) FROM ops_command WHERE request_id=?", Integer.class, "handoff-complete"))
+            .isEqualTo(1);
+    }
+
+    @Test
+    void alertPaginationKeepsOtherFamiliesInTheSameClinicOutOfScope() throws Exception {
+        for (String patientId : java.util.List.of("mother-family-1", "mother-family-2")) {
+            db.update("INSERT INTO operational_patient(patient_id,clinic,name) VALUES(?,?,?)",
+                patientId, "Clinic A", "Synthetic family");
+        }
+        for (int index = 1; index <= 3; index++) {
+            db.update("INSERT INTO operational_alert(id,patient_id,severity,title,detail,source_event_id,occurred_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+                "test-alert-" + index, index == 3 ? "mother-family-2" : "mother-family-1", "INFO",
+                "Synthetic alert", "Synthetic alert detail", UUID.randomUUID());
+        }
+        when(actors.identity(any())).thenReturn(new CareOpsActorContext.Actor(
+            "mother-user", "Synthetic Mother", "PATIENT", "Clinic A", "family-1"));
+        mvc.perform(get("/api/v1/alerts").param("limit", "1").param("offset", "0"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value("test-alert-2"));
+        mvc.perform(get("/api/v1/alerts").param("limit", "1").param("offset", "1"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value("test-alert-1"));
+        mvc.perform(get("/api/v1/alerts").param("limit", "1").param("offset", "2"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mvc.perform(get("/api/v1/alerts").param("limit", "501")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/v1/alerts/test-alert-3/acknowledge")).andExpect(status().isForbidden());
+    }
+
+    private MvcResult postAppointment(String body, String key) throws Exception {
+        return mvc.perform(post("/api/v1/appointments")
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isCreated())
+            .andReturn();
+    }
+
+    private static String appointmentBody(String reason) {
+        return "{\"fhirPatientId\":\"patient-1\",\"startsAt\":\"2026-12-20T09:00:00Z\",\"endsAt\":\"2026-12-20T09:30:00Z\",\"reason\":\"" + reason + "\"}";
+    }
+
+    private long count(String type) {
+        return fhir.saved().stream().filter(resource -> type.equals(resource.path("resourceType").asText())).count();
+    }
+}

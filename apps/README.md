@@ -4,7 +4,6 @@ The root `compose.yaml` builds and runs the local applications and their private
 
 - `web/`: Next.js frontend and same-origin API gateway.
 - `iam/`: identity and access management.
-- `demo-api/`: compatibility backend for routes not yet served by extracted services.
 - `maternal-clinical/`: maternal clinical API and FHIR adapter.
 - `care-ops/`: care-operations workflows.
 - `event-processor/`: event processing.

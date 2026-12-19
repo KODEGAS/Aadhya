@@ -24,7 +24,8 @@ import {
   BuildingsIcon,
   type Icon,
 } from "@phosphor-icons/react";
-import { Card, Drawer, Empty, ScreenState, Status } from "./components";
+import { Card, date, Drawer, Empty, ScreenState, Status } from "./components";
+import { childReminders } from "./child-records";
 import { api, useWorkspace, WorkspaceApiError } from "./workspace";
 import { portals, portalHref, type Portal } from "./navigation";
 import { Mother } from "./mother";
@@ -70,6 +71,9 @@ export function Adhya({
   const [logoutError, setLogoutError] = useState("");
   const [signingOut, setSigningOut] = useState(false);
   const unread = data.alerts.filter((alert) => !alert.acknowledged);
+  const reminders = childReminders(data.chdr).filter((item) =>
+    item.recipients.includes(role === "mother" ? "MOTHER" : "PHM"),
+  );
   const View = { mother: Mother, clinical: Clinical, midwife: Midwife, admin: Admin }[role];
 
   async function signOut() {
@@ -228,7 +232,7 @@ export function Adhya({
               }}
             >
               <BellIcon size={21} />
-              {unread.length > 0 && <span />}
+              {(unread.length > 0 || reminders.length > 0) && <span />}
             </button>
             <div className="profile">
               <Avatar role={role} />
@@ -265,7 +269,7 @@ export function Adhya({
           description="Unread items in your workspace."
           onClose={() => showNotifications(false)}
         >
-          {unread.length === 0 ? (
+          {unread.length === 0 && reminders.length === 0 ? (
             <p className="muted">You’re all caught up.</p>
           ) : (
             unread.map((alert) => (
@@ -277,6 +281,14 @@ export function Adhya({
               />
             ))
           )}
+          {reminders.map((item) => (
+            <Card
+              key={item.key}
+              title={item.detail}
+              subtitle={`${item.childName} · ${date(item.date)}`}
+              action={<Status value={item.severity} />}
+            />
+          ))}
           {role === "mother" && (
             <Link
               href="/mother/appointments"

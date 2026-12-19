@@ -42,6 +42,8 @@ import { Trend } from "./charts";
 import { api, useWorkspace } from "./workspace";
 import { ClinicalAction } from "./clinical-actions";
 import { careDate, careToday } from "./care-date";
+import { ChdrReview } from "./chdr-review";
+import type { Base } from "@/lib/chdr/store";
 
 export function Clinical({ screen, record }: { screen: string; record?: string | undefined }) {
   if (screen === "patients") return record ? <PatientProfile id={record} /> : <PatientRegistry />;
@@ -272,12 +274,13 @@ function PatientRegistry() {
 }
 
 function PatientProfile({ id }: { id: string }) {
-  const { data, mutate } = useWorkspace();
+  const { data, mutate, identity } = useWorkspace();
   const { mothers, pregnancies, appointments, medications, children } = data.clinical;
   const [preview, setPreview] = useState(false);
   const [patientExport, setPatientExport] = useState("");
   const [error, setError] = useState("");
   const [exportLoading, setExportLoading] = useState(false);
+  const [review, setReview] = useState<{ record: Base; kind: "assessments" | "dental" }>();
   const patient = mothers.find((mother) => mother.id === id);
   if (!patient)
     return (
@@ -296,6 +299,21 @@ function PatientProfile({ id }: { id: string }) {
   const profileVisits = appointments.filter((item) => item.patientId === id);
   const patientMeds = medications.filter((item) => item.patientId === id);
   const dependents = children.filter((item) => item.motherId === id);
+  const linkedChildren = new Map(dependents.map((child) => [child.id, child.name]));
+  const reviewables = [
+    ...data.chdr.assessments.map((record) => ({
+      record,
+      kind: "assessments" as const,
+      label: record.kind,
+      status: record.status,
+    })),
+    ...data.chdr.dental.map((record) => ({
+      record,
+      kind: "dental" as const,
+      label: "Dental",
+      status: record.status ?? "DRAFT",
+    })),
+  ].filter(({ record }) => linkedChildren.has(record.childId));
   async function loadExport(everything: boolean) {
     setPreview(true);
     setError("");
@@ -310,10 +328,10 @@ function PatientProfile({ id }: { id: string }) {
       setExportLoading(false);
     }
   }
-  async function change(path: string, body: object) {
+  async function change(path: string, body: object, method: "POST" | "PATCH" = "PATCH") {
     setError("");
     try {
-      await mutate(path, "PATCH", body);
+      await mutate(path, method, body);
     } catch (error) {
       setError(error instanceof Error ? error.message : "Could not save this update.");
     }
@@ -403,6 +421,41 @@ function PatientProfile({ id }: { id: string }) {
       <Card title="Clinical observations">
         <Observations ids={entries.map((entry) => entry.id)} />
       </Card>
+      {dependents.length > 0 && (
+        <Card title="Child assessments">
+          <Table
+            header={["Child", "Assessment", "Date", "Status", "Action"]}
+            rows={reviewables.map(({ record, kind, label, status }) => [
+              record.id,
+              linkedChildren.get(record.childId),
+              label,
+              date(record.date),
+              <Status key="s" value={status} />,
+              identity.role === "DOCTOR" && !identity.preview && record.version ? (
+                <button
+                  key="verify"
+                  className="button secondary"
+                  onClick={() => setReview({ record, kind })}
+                >
+                  Verify as doctor
+                </button>
+              ) : (
+                "—"
+              ),
+            ])}
+            empty="No assessments recorded for linked children."
+          />
+        </Card>
+      )}
+      {review && (
+        <ChdrReview
+          childId={review.record.childId}
+          record={review.record}
+          kind={review.kind}
+          verify
+          onClose={() => setReview(undefined)}
+        />
+      )}
       <div className="overview-grid balanced">
         <Card title="Appointments" action={<ClinicalAction kind="appointment" patientId={id} />}>
           <Table
@@ -413,20 +466,33 @@ function PatientProfile({ id }: { id: string }) {
               date(item.date),
               <Status key="s" value={item.status} />,
               item.status === "SCHEDULED" ? (
-                <select
-                  key="action"
-                  aria-label={`Update ${item.type}`}
-                  value=""
-                  onChange={(e) => {
-                    if (e.target.value)
-                      void change(`/appointments/${item.id}`, { status: e.target.value });
-                  }}
-                >
-                  <option value="">Update</option>
-                  <option value="COMPLETED">Completed</option>
-                  <option value="MISSED">Missed</option>
-                  <option value="CANCELLED">Cancel</option>
-                </select>
+                <div key="action">
+                  <select
+                    aria-label={`Update ${item.type}`}
+                    value=""
+                    onChange={(e) => {
+                      const actions = {
+                        COMPLETED: "complete",
+                        MISSED: "no-show",
+                        CANCELLED: "cancel",
+                      } as const;
+                      const next = e.target.value as keyof typeof actions;
+                      if (next) {
+                        if (identity.preview)
+                          void change(`/appointments/${item.id}`, { status: next });
+                        else void change(`/appointments/${item.id}/${actions[next]}`, {}, "POST");
+                      }
+                    }}
+                  >
+                    <option value="">Update</option>
+                    <option value="COMPLETED">Completed</option>
+                    <option value="MISSED">Missed</option>
+                    <option value="CANCELLED">Cancel</option>
+                  </select>
+                  {!identity.preview && (
+                    <ClinicalAction kind="reschedule" patientId={id} appointmentId={item.id} />
+                  )}
+                </div>
               ) : (
                 "—"
               ),
@@ -441,15 +507,26 @@ function PatientProfile({ id }: { id: string }) {
               item.name,
               item.dose,
               <Status key="s" value={item.collected ? "Collected" : "Pending"} />,
-              <button
-                key="action"
-                className="button subtle"
-                onClick={() =>
-                  void change(`/medications/${item.id}/collection`, { collected: !item.collected })
-                }
-              >
-                {item.collected ? "Mark pending" : "Mark collected"}
-              </button>,
+              (identity.preview || (item.collectionId && !item.collected)) && (
+                <button
+                  key="action"
+                  className="button subtle"
+                  onClick={() => {
+                    if (identity.preview)
+                      void change(`/medications/${item.id}/collection`, {
+                        collected: !item.collected,
+                      });
+                    else
+                      void change(
+                        `/medication-collections/${item.collectionId}/collect`,
+                        {},
+                        "POST",
+                      );
+                  }}
+                >
+                  {item.collected ? "Mark pending" : "Mark collected"}
+                </button>
+              ),
             ])}
           />
         </Card>

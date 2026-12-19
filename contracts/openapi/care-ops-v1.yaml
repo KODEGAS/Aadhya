@@ -2,12 +2,34 @@ openapi: 3.1.0
 info:
   title: Adhya Care Operations API
   version: 1.0.0
-  description: Operational appointment, collection, reminder, and CHDR workflow APIs.
+  description: >
+    Operational appointment, collection, reminder, and CHDR workflow APIs.
+    An Appointment is written to FHIR with Provenance. Status changes update that same Appointment.
+    A collection slot is workflow state only. Collecting writes one MedicationDispense plus Provenance
+    and stores the MedicationRequest reference, not a copy of the prescription.
+    Reminders are delivered and acknowledged as operational state.
 servers:
   - url: /api/v1
 security:
   - gatewaySession: []
 paths:
+  /alerts:
+    get:
+      operationId: listAlerts
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200': { description: Recent alerts authorized for the caller, newest first }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /alerts/{id}/acknowledge:
+    post:
+      operationId: acknowledgeAlert
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: The alert was acknowledged }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /appointments:
     get:
       operationId: listAppointments
@@ -20,28 +42,86 @@ paths:
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AppointmentRequest' } } } }
       responses:
-        '201': { description: Appointment created }
+        '201': { description: Appointment created in FHIR with Provenance }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Idempotency-Key was already used for a different command }
         '422': { $ref: '#/components/responses/Unprocessable' }
   /appointments/{id}/{action}:
     post:
       operationId: transitionAppointment
       parameters:
         - { $ref: '#/components/parameters/Id' }
-        - { name: action, in: path, required: true, schema: { type: string, enum: [cancel, complete, no-show] } }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [cancel, complete, no-show, reschedule] } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        description: New date-time range, required when rescheduling.
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                startsAt: { type: string, format: date-time }
+                endsAt: { type: string, format: date-time }
       responses:
-        '200': { description: Appointment transitioned }
+        '200': { description: The same Appointment was updated in FHIR. Local status is a projection. }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Idempotency-Key was already used for a different command }
+  /notifications/reminders:
+    get:
+      operationId: listReminders
+      responses:
+        '200': { description: Scoped reminders and acknowledged keys }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { description: Reminder source is unavailable }
+  /appointments/{id}/reminders/acknowledge:
+    post:
+      operationId: acknowledgeAppointmentReminder
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ReminderAck' } } } }
+      responses:
+        '204': { description: Reminder acknowledged by the authorized midwife }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/audit-logs:
+    get:
+      operationId: operationsAudit
+      responses:
+        '200': { description: Bounded read-only operations audit log }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /notifications/stream:
+    get:
+      operationId: notificationStream
+      responses:
+        '200': { description: One Server-Sent Event named alerts for the caller's operational alerts }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /children/{id}/reminders/acknowledge:
+    post:
+      operationId: acknowledgeReminder
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key]
+              properties:
+                key: { type: string, maxLength: 200 }
+      responses:
+        '204': { description: Reminder acknowledgement stored as operational state }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /medication-collections:
     post:
       operationId: createMedicationCollection
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CollectionRequest' } } } }
       responses:
-        '201': { description: Collection slot booked }
+        '201': { description: Collection slot booked. No medication details are copied. }
+        '409': { description: Idempotency-Key was already used for a different command }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
     get:
@@ -52,7 +132,7 @@ paths:
       operationId: collectMedication
       parameters: [{ $ref: '#/components/parameters/Id' }]
       responses:
-        '200': { description: MedicationDispense confirmed in FHIR }
+        '200': { description: One MedicationDispense and Provenance written. The prescription is referenced, not copied. }
         '422': { $ref: '#/components/responses/Unprocessable' }
   /chdr/tasks:
     post:
@@ -64,6 +144,11 @@ components:
     Id: { name: id, in: path, required: true, schema: { type: string } }
     IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 80 } }
   schemas:
+    ReminderAck:
+      type: object
+      required: [key]
+      properties:
+        key: { type: string, maxLength: 200 }
     AppointmentRequest:
       type: object
       required: [fhirPatientId, startsAt, endsAt]
@@ -97,4 +182,4 @@ components:
     NotFound: { description: Resource not found }
     Unprocessable: { description: FHIR or domain validation failed }
   securitySchemes:
-    gatewaySession: { type: apiKey, in: cookie, name: adhya_session }
+    gatewaySession: { type: apiKey, in: cookie, name: ADHYA_SESSION }

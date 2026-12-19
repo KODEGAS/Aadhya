@@ -1,0 +1,25 @@
+{
+  "version": "synthetic-member-3-v1",
+  "source": "Fictional policy for automated verification only",
+  "effectiveFrom": "2000-01-01",
+  "vaccines": [
+    {
+      "code": "VERIFY-DOSE-1",
+      "label": "Synthetic vaccine",
+      "dose": "1",
+      "ageMonths": 0,
+      "graceDays": 2
+    },
+    {
+      "code": "VERIFY-DOSE-2",
+      "label": "Synthetic vaccine",
+      "dose": "2",
+      "ageMonths": 2,
+      "graceDays": 2,
+      "afterCode": "VERIFY-DOSE-1",
+      "intervalDays": 30
+    }
+  ],
+  "visits": [{ "number": 1, "startDay": 0, "endDay": 2 }],
+  "assessments": [{ "kind": "vision", "ageMonths": 0, "graceDays": 5 }]
+}

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import {
   ActivityIcon,
   ArrowRightIcon,
@@ -17,7 +17,7 @@ import {
   UserPlusIcon,
 } from "@phosphor-icons/react";
 import { deriveGrowth, exactAge, growthConcern } from "@/lib/chdr/rules";
-import type { ChildRec, GrowthRec } from "@/lib/chdr/store";
+import type { Base, ChildRec, GrowthRec } from "@/lib/chdr/store";
 import {
   Card,
   date,
@@ -32,6 +32,7 @@ import {
 } from "./components";
 import { WhoChart } from "./charts";
 import { ChildEntry, entryTitles, type EntrySection } from "./chdr-entry";
+import { ChdrReview } from "./chdr-review";
 import { useChdr, useWorkspace } from "./workspace";
 import { careDate, careToday } from "./care-date";
 import { childReminders, recordedVaccines, recordedVisits } from "./child-records";
@@ -332,6 +333,7 @@ function RegisterChild() {
           .map((line) => line.trim())
           .filter(Boolean),
         ...(get("family") && { motherAccountId: get("family") }),
+        ...(get("existingChild") && { existingChildId: get("existingChild") }),
         ...(get("birthRegNo") && { birthRegNo: get("birthRegNo") }),
         ...(get("clinicRegNo") && { clinicRegNo: get("clinicRegNo") }),
         ...(get("result") && { hypothyroidResult: get("result") }),
@@ -446,6 +448,21 @@ function RegisterChild() {
                 ))}
               </select>
             </label>
+            {!identity.preview && (
+              <label>
+                Existing newborn from a delivery
+                <select name="existingChild" defaultValue="">
+                  <option value="">Register a new child</option>
+                  {db.children
+                    .filter((entry) => entry.regNo.startsWith("DELIVERY-"))
+                    .map((entry) => (
+                      <option key={entry.id} value={entry.id}>
+                        {entry.name} ? {date(entry.dob)}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
             <label>
               Special care reasons
               <textarea name="special" rows={2} />
@@ -512,6 +529,23 @@ function ChildDetail({ id }: { id: string }) {
     db.growth.filter((item) => item.childId === id),
   );
   const audits = [...db.audit].filter((entry) => entry.childId === id).reverse();
+  const history = [
+    db.growth,
+    db.vaccines,
+    db.visits,
+    db.feeding,
+    db.supplements,
+    db.assessments,
+    db.dental,
+    db.risks,
+    db.special,
+  ]
+    .flatMap((collection) =>
+      collection
+        .filter((entry) => entry.childId === id)
+        .flatMap((entry) => (entry.history ?? []).map((version) => ({ id: entry.id, version }))),
+    )
+    .sort((a, b) => b.version.at.localeCompare(a.version.at));
   return (
     <>
       <Heading
@@ -617,7 +651,12 @@ function ChildDetail({ id }: { id: string }) {
                   <IconTile icon={ClockCounterClockwiseIcon} />
                   <div>
                     <strong>
-                      {entry.action === "UPDATE" ? "Corrected" : "Created"} · {entry.collection}
+                      {entry.action === "VERIFY"
+                        ? "Verified"
+                        : entry.action === "UPDATE"
+                          ? "Corrected"
+                          : "Created"}{" "}
+                      · {entry.collection}
                     </strong>
                     <p>
                       {entry.by} · {date(entry.at, "d MMM yyyy, HH:mm")}
@@ -629,17 +668,15 @@ function ChildDetail({ id }: { id: string }) {
           ) : (
             <Empty title="No audit entries yet" />
           )}
-          {growth.flatMap(({ rec }) =>
-            (rec.history ?? []).map((version) => (
-              <Card
-                key={`${rec.id}-${version.at}`}
-                title="Previous measurement"
-                subtitle={version.reason}
-              >
-                <pre className="code-preview">{JSON.stringify(version.before, null, 2)}</pre>
-              </Card>
-            )),
-          )}
+          {history.map(({ id: entryId, version }) => (
+            <Card
+              key={`${entryId}-${version.at}`}
+              title="Previous record version"
+              subtitle={`${version.by} · ${date(version.at, "d MMM yyyy, HH:mm")} · ${version.reason}`}
+            >
+              <pre className="code-preview">{JSON.stringify(version.before, null, 2)}</pre>
+            </Card>
+          ))}
         </Drawer>
       )}
       {drawer && drawer !== "history" && (
@@ -684,11 +721,20 @@ function MeasurementDrawer({
       return;
     }
     const height = form.get("height");
+    const observations = String(form.get("observations") ?? "").trim();
+    const intervention = String(form.get("intervention") ?? "").trim();
+    const followUp = String(form.get("followUp") ?? "");
+    const supplementDate = String(form.get("supplementDate") ?? "");
     const measurement = {
       date: measurementDate,
       weightKg: Number(form.get("weight")),
       method: form.get("method") === "STANDING" ? ("STANDING" as const) : ("RECUMBENT" as const),
       ...(height ? { heightCm: Number(height) } : {}),
+      ...(observations && { observations }),
+      ...(intervention && { intervention }),
+      ...(followUp && { followUp }),
+      ...(supplementDate && { supplementDate }),
+      reviewRequired: form.get("reviewRequired") === "on",
     };
     try {
       if (record)
@@ -750,6 +796,28 @@ function MeasurementDrawer({
             <option value="STANDING">Standing height</option>
           </select>
         </label>
+        <label>
+          Observations
+          <textarea name="observations" defaultValue={record?.observations} rows={2} />
+        </label>
+        <label>
+          Recorded intervention
+          <input name="intervention" defaultValue={record?.intervention} />
+        </label>
+        <div className="form-grid">
+          <label>
+            Supplement date
+            <input name="supplementDate" type="date" defaultValue={record?.supplementDate} />
+          </label>
+          <label>
+            Follow-up date
+            <input name="followUp" type="date" defaultValue={record?.followUp} />
+          </label>
+        </div>
+        <label className="checkbox">
+          <input name="reviewRequired" type="checkbox" defaultChecked={record?.reviewRequired} />
+          Flag for care-team review
+        </label>
         {record && (
           <label>
             Reason for correction
@@ -777,7 +845,25 @@ function MeasurementDrawer({
 
 function EditableSection({ section, child }: { section: EntrySection; child: ChildRec }) {
   const [open, setOpen] = useState(false);
+  const { identity } = useWorkspace();
+  const [review, setReview] = useState<{ record: Base; verify: boolean }>();
+  const kind = section === "screening" ? "assessments" : section;
   const title = childTabs.find(([key]) => key === section)?.[1] ?? "CHDR";
+  const actions = (record: Base) =>
+    identity.preview || !record.version ? (
+      "—"
+    ) : (
+      <div className="record-links" key="actions">
+        <button className="button subtle" onClick={() => setReview({ record, verify: false })}>
+          Correct
+        </button>
+        {(kind === "assessments" || kind === "dental") && (
+          <button className="button secondary" onClick={() => setReview({ record, verify: true })}>
+            Verify
+          </button>
+        )}
+      </div>
+    );
   return (
     <>
       <div className="section-line">
@@ -787,19 +873,89 @@ function EditableSection({ section, child }: { section: EntrySection; child: Chi
           {entryTitles[section]}
         </button>
       </div>
-      <ChildSection section={section} child={child} />
+      {section === "vaccines" && !identity.preview && <ForecastPanel childId={child.id} />}
+      <ChildSection section={section} child={child} actions={actions} />
       {open && <ChildEntry section={section} child={child} onClose={() => setOpen(false)} />}
+      {review && (
+        <ChdrReview
+          childId={child.id}
+          kind={kind}
+          record={review.record}
+          verify={review.verify}
+          onClose={() => setReview(undefined)}
+        />
+      )}
     </>
   );
 }
 
-function ChildSection({ section, child }: { section: EntrySection; child: ChildRec }) {
+function ForecastPanel({ childId }: { childId: string }) {
+  const { db, publishForecast } = useChdr();
+  const forecast = db.forecasts?.[childId];
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function publish() {
+    setBusy(true);
+    setNotice("");
+    try {
+      await publishForecast(childId);
+      setNotice("Forecast saved to FHIR.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not save the forecast.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card
+      title="Vaccination forecast"
+      subtitle={forecast?.policyVersion ? `Policy ${forecast.policyVersion}` : undefined}
+      action={
+        forecast?.entries.length ? (
+          <button className="button secondary" onClick={() => void publish()} disabled={busy}>
+            Save FHIR forecast
+          </button>
+        ) : undefined
+      }
+    >
+      {notice && (
+        <p className="muted" role="status">
+          {notice}
+        </p>
+      )}
+      <Table
+        header={["Dose", "Due date", "Status"]}
+        rows={(forecast?.entries ?? []).map((entry) => [
+          entry.code,
+          `${entry.label} · ${entry.dose}`,
+          entry.due ? date(entry.due) : "—",
+          <Status key="s" value={entry.status.replaceAll("_", " ")} />,
+        ])}
+        empty={
+          forecast
+            ? "No forecasted doses in this age range."
+            : "A clinic-approved schedule is required for forecasted doses."
+        }
+      />
+    </Card>
+  );
+}
+
+function ChildSection({
+  section,
+  child,
+  actions,
+}: {
+  section: EntrySection;
+  child: ChildRec;
+  actions: (record: Base) => ReactNode;
+}) {
   const { db } = useChdr();
   const id = child.id;
   if (section === "vaccines")
     return (
       <Table
-        header={["Vaccine", "Given on", "Batch", "Officer", "Status"]}
+        header={["Vaccine", "Given on", "Batch", "Officer", "Status", "Actions"]}
         rows={recordedVaccines(child, db).map((item) => [
           item.given.id,
           item.def.dose ? `${item.def.vaccine} · dose ${item.def.dose}` : item.def.vaccine,
@@ -807,19 +963,21 @@ function ChildSection({ section, child }: { section: EntrySection; child: ChildR
           item.given.batch,
           item.given.officer,
           <Status key="s" value="GIVEN" />,
+          actions(item.given),
         ])}
       />
     );
   if (section === "visits")
     return (
       <Table
-        header={["Visit", "Recorded on", "Observations", "Status"]}
+        header={["Visit", "Recorded on", "Observations", "Status", "Actions"]}
         rows={recordedVisits(child, db).map((item) => [
           item.id,
           `Visit ${item.n}`,
           date(item.date),
           item.recommendations ?? "—",
           <Status key="s" value="COMPLETED" />,
+          actions(item),
         ])}
       />
     );
@@ -833,6 +991,7 @@ function ChildSection({ section, child }: { section: EntrySection; child: ChildR
           "Complementary feeding",
           "Family food",
           "Remarks",
+          "Actions",
         ]}
         rows={db.feeding
           .filter((item) => item.childId === id)
@@ -844,13 +1003,14 @@ function ChildSection({ section, child }: { section: EntrySection; child: ChildR
             item.cf ?? "—",
             item.familyFood ?? "—",
             item.remarks ?? "—",
+            actions(item),
           ])}
       />
     );
   if (section === "supplements")
     return (
       <Table
-        header={["Date", "Supplement", "Age slot", "Quantity", "Next due"]}
+        header={["Date", "Supplement", "Age slot", "Quantity", "Next due", "Actions"]}
         rows={db.supplements
           .filter((item) => item.childId === id)
           .map((item) => [
@@ -860,13 +1020,22 @@ function ChildSection({ section, child }: { section: EntrySection; child: ChildR
             `${item.slotMonths} months`,
             item.quantity ?? "—",
             item.nextDue ? date(item.nextDue) : "—",
+            actions(item),
           ])}
       />
     );
   if (section === "screening")
     return (
       <Table
-        header={["Date", "Assessment", "Age slot", "Observer", "Referral", "Status"]}
+        header={[
+          "Date",
+          "Assessment",
+          "Age slot",
+          "Observer",
+          "Referral",
+          "Verification",
+          "Actions",
+        ]}
         rows={db.assessments
           .filter((item) => item.childId === id)
           .map((item) => [
@@ -876,14 +1045,20 @@ function ChildSection({ section, child }: { section: EntrySection; child: ChildR
             `${item.slot} months`,
             item.observer,
             item.referral ?? "—",
-            <Status key="s" value={item.status} />,
+            <div key="status">
+              <Status value={item.status} />
+              <p className="muted">
+                {[item.phmVerified, item.moVerified].filter(Boolean).join(" · ")}
+              </p>
+            </div>,
+            actions(item),
           ])}
       />
     );
   if (section === "dental")
     return (
       <Table
-        header={["Date", "Age slot", "Teeth", "Condition", "Observations", "Follow-up"]}
+        header={["Date", "Age slot", "Teeth", "Condition", "Verification", "Follow-up", "Actions"]}
         rows={db.dental
           .filter((item) => item.childId === id)
           .map((item) => [
@@ -892,15 +1067,16 @@ function ChildSection({ section, child }: { section: EntrySection; child: ChildR
             `${item.slotMonths} months`,
             item.teeth,
             <Status key="s" value={item.condition} />,
-            item.observations ?? "—",
+            <Status key="status" value={item.status ?? "DRAFT"} />,
             item.followUp ? date(item.followUp) : "—",
+            actions(item),
           ])}
       />
     );
   if (section === "risks")
     return (
       <Table
-        header={["Identified", "Risk", "Action", "Follow-up", "Status"]}
+        header={["Identified", "Risk", "Action", "Follow-up", "Status", "Actions"]}
         rows={db.risks
           .filter((item) => item.childId === id)
           .map((item) => [
@@ -910,12 +1086,13 @@ function ChildSection({ section, child }: { section: EntrySection; child: ChildR
             item.action ?? "—",
             item.followUp ? date(item.followUp) : "—",
             <Status key="s" value={item.status} />,
+            actions(item),
           ])}
       />
     );
   return (
     <Table
-      header={["Date", "Concern", "Reason", "Action", "Follow-up", "Status"]}
+      header={["Date", "Concern", "Reason", "Action", "Follow-up", "Status", "Actions"]}
       rows={db.special
         .filter((item) => item.childId === id)
         .map((item) => [
@@ -926,6 +1103,7 @@ function ChildSection({ section, child }: { section: EntrySection; child: ChildR
           item.action ?? "—",
           item.followObs ?? "—",
           <Status key="s" value={item.condition} />,
+          actions(item),
         ])}
     />
   );
@@ -957,9 +1135,13 @@ function ReminderTable({ childId }: { childId?: string }) {
         header={["Child", "Reminder", "Due", "Priority", "Action"]}
         rows={rows.map((item) => [
           item.key,
-          <Link className="text-link" key="child" href={`/midwife/children/${item.childId}`}>
-            {item.childName}
-          </Link>,
+          item.childId ? (
+            <Link className="text-link" key="child" href={`/midwife/children/${item.childId}`}>
+              {item.childName}
+            </Link>
+          ) : (
+            item.childName
+          ),
           item.detail || item.type.replaceAll("_", " "),
           date(item.date),
           <Status key="s" value={item.severity} />,
@@ -968,7 +1150,7 @@ function ReminderTable({ childId }: { childId?: string }) {
             className="button secondary"
             onClick={async () => {
               try {
-                await acknowledge(item.childId, item.key);
+                await acknowledge(item.childId, item.key, item.appointmentId);
                 setError("");
               } catch {
                 setError("Couldn’t save acknowledgment. Try again.");

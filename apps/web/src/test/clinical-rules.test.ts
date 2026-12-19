@@ -43,6 +43,7 @@ describe("vaccination status", () => {
 });
 
 import { epdsLevel, isPostpartumHaemorrhage } from "@/lib/demo/fixtures";
+import { postnatalContacts } from "@/lib/postpartum-care";
 describe("postpartum rules", () => {
   it("EPDS 13+ is high, 10–12 moderate, below 10 low", () => {
     expect([epdsLevel(9), epdsLevel(10), epdsLevel(12), epdsLevel(13)]).toEqual([
@@ -57,5 +58,26 @@ describe("postpartum rules", () => {
     expect(isPostpartumHaemorrhage(499, "Spontaneous vaginal")).toBe(false);
     expect(isPostpartumHaemorrhage(900, "Emergency C-section")).toBe(false);
     expect(isPostpartumHaemorrhage(1000, "Elective C-section")).toBe(true);
+  });
+
+  it("tracks postnatal contacts against completed visits and the end of each window", () => {
+    const visits = [{ dayAfterBirth: 1 }, { dayAfterBirth: 10 }];
+    const contacts = postnatalContacts("2026-01-01", visits, parseISO("2026-01-16"));
+    expect(contacts.map((contact) => contact.status)).toEqual([
+      "COMPLETED",
+      "MISSED",
+      "COMPLETED",
+      "UPCOMING",
+    ]);
+  });
+
+  it("does not mark a contact missed until its final day has passed", () => {
+    const visits: { dayAfterBirth: number }[] = [];
+    expect(postnatalContacts("2026-01-01", visits, parseISO("2026-01-15"))[2]?.status).toBe(
+      "UPCOMING",
+    );
+    expect(postnatalContacts("2026-01-01", visits, parseISO("2026-01-16"))[2]?.status).toBe(
+      "MISSED",
+    );
   });
 });

@@ -102,6 +102,116 @@ class ClinicalOriginTests {
         mvc.perform(get("/api/v1/patients/mothers/" + id)).andExpect(status().isForbidden());
     }
 
+    @Test
+    void postpartumVisitsRequireDeliveryAndPersistWithFHIRProvenance() throws Exception {
+        String pregnancyId = createPregnancy();
+        mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/postpartum-visits")
+                .header("Idempotency-Key", "postpartum-before-birth")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(postpartumBody("2024-06-04", 5)))
+            .andExpect(status().isConflict());
+
+        recordDelivery(pregnancyId);
+        String body = postpartumBody("2024-06-04", 5);
+        MvcResult created = postPostpartum(pregnancyId, body, "postpartum-key-1");
+        postPostpartum(pregnancyId, body, "postpartum-key-1");
+        String id = json.readTree(created.getResponse().getContentAsString()).path("id").asText();
+
+        mvc.perform(get("/api/v1/pregnancies/" + pregnancyId + "/postpartum-visits"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].data.dayAfterBirth").value(3))
+            .andExpect(jsonPath("$[0].data.provider").value("Dr Synthetic"))
+            .andExpect(jsonPath("$[0].fhirReference").value("Encounter/postpartum-visit-" + id));
+
+        ObjectNode encounter = fhir.read("Encounter", "postpartum-visit-" + id);
+        assertThat(encounter.path("type").path(0).path("text").asText()).isEqualTo("Postpartum visit");
+        assertThat(encounter.path("episodeOfCare").path(0).path("reference").asText())
+            .isEqualTo("EpisodeOfCare/pregnancy-" + pregnancyId);
+        assertThat(fhir.read("Provenance", "provenance-postpartum-visit-" + id)).isNotNull();
+        assertThat(db.queryForObject(
+            "SELECT count(*) FROM clinical_outbox WHERE event_type='clinical.postpartum.recorded.v1'",
+            Integer.class)).isEqualTo(1);
+        assertThat(db.queryForObject(
+            "SELECT count(*) FROM clinical_command WHERE request_id='postpartum-key-1'",
+            Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void postpartumVisitRejectsDatesBeforeBirthAndOutOfRangeEpdsScores() throws Exception {
+        String pregnancyId = createPregnancy();
+        recordDelivery(pregnancyId);
+
+        mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/postpartum-visits")
+                .header("Idempotency-Key", "postpartum-before-date")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(postpartumBody("2024-05-31", 5)))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/postpartum-visits")
+                .header("Idempotency-Key", "postpartum-invalid-epds")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(postpartumBody("2024-06-04", 31)))
+            .andExpect(status().isBadRequest());
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index WHERE kind='postpartum-visit'", Integer.class))
+            .isZero();
+    }
+
+    @Test
+    void postpartumVisitsRequireClinicScopedProviderAccess() throws Exception {
+        String pregnancyId = createPregnancy();
+        recordDelivery(pregnancyId);
+
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "doc-2", "Dr Other", "DOCTOR", "Clinic B", ""));
+        mvc.perform(get("/api/v1/pregnancies/" + pregnancyId + "/postpartum-visits"))
+            .andExpect(status().isForbidden());
+
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "mother-1", "Synthetic Mother", "PATIENT", "Clinic A", "mother-1"));
+        mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/postpartum-visits")
+                .header("Idempotency-Key", "postpartum-unauthorized")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(postpartumBody("2024-06-04", 5)))
+            .andExpect(status().isForbidden());
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index WHERE kind='postpartum-visit'", Integer.class))
+            .isZero();
+    }
+
+    private String createPregnancy() throws Exception {
+        MvcResult createdMother = postMother(
+            "{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-P\"}", "mother-postpartum");
+        String motherId = json.readTree(createdMother.getResponse().getContentAsString()).path("id").asText();
+        MvcResult createdPregnancy = mvc.perform(post("/api/v1/patients/mothers/" + motherId + "/pregnancies")
+                .header("Idempotency-Key", "pregnancy-postpartum")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"lmp\":\"2024-01-01\"}"))
+            .andExpect(status().isCreated())
+            .andReturn();
+        return json.readTree(createdPregnancy.getResponse().getContentAsString()).path("id").asText();
+    }
+
+    private void recordDelivery(String pregnancyId) throws Exception {
+        mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/delivery")
+                .header("Idempotency-Key", "delivery-" + pregnancyId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"date\":\"2024-06-01\",\"baby\":{\"sex\":\"F\",\"weightKg\":3.2}}"))
+            .andExpect(status().isCreated());
+    }
+
+    private MvcResult postPostpartum(String pregnancyId, String body, String key) throws Exception {
+        return mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/postpartum-visits")
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isCreated())
+            .andReturn();
+    }
+
+    private String postpartumBody(String date, int epds) {
+        return "{\"date\":\"" + date + "\",\"bp\":\"118/76\",\"temperatureC\":36.8,"
+            + "\"uterus\":\"Firm\",\"lochia\":\"Normal\",\"breastfeeding\":\"Exclusive\","
+            + "\"epds\":" + epds + ",\"contraception\":\"Discussed\"}";
+    }
+
     private MvcResult postMother(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/patients/mothers")
                 .header("Idempotency-Key", key)

@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Stream;
 import org.springframework.http.HttpStatus;
@@ -214,6 +215,24 @@ class DemoApi {
             }
             case "deliveries" -> fields(body,"date","time","gaWeeks","facility","mode","bloodLossMl","complications","baby")
                 .put("attendant",actor.name());
+            case "postpartumVisits" -> {
+                var value = fields(body,"date","bp","temperatureC","uterus","lochia","breastfeeding","epds","contraception");
+                String bp = text(value,"bp",16);
+                if (!bp.matches("\\d{1,3}/\\d{1,3}")) throw ApiProblem.bad("Check the blood pressure format.");
+                text(value,"uterus",500);
+                text(value,"lochia",500);
+                choice(value,"breastfeeding","Exclusive","Mixed","Not breastfeeding");
+                if (!value.path("temperatureC").isNumber()
+                    || !Double.isFinite(value.path("temperatureC").asDouble())
+                    || value.path("temperatureC").asDouble() < 25
+                    || value.path("temperatureC").asDouble() > 45)
+                    throw ApiProblem.bad("Check the temperature measurement.");
+                nonnegative(value,"epds");
+                if (value.path("epds").asInt(31) > 30)
+                    throw ApiProblem.bad("EPDS score must be an integer from 0 to 30.");
+                if (value.hasNonNull("contraception")) text(value,"contraception",500);
+                yield value.put("provider",actor.name());
+            }
             default -> {
                 var value = fields(body,"date","dayAfterBirth","bp","temperatureC","uterus","lochia","breastfeeding","epds","contraception");
                 nonnegative(value,"dayAfterBirth"); nonnegative(value,"epds");
@@ -223,6 +242,17 @@ class DemoApi {
         };
         date(input,"date");
         input.put("pregnancyId",id);
+        if (kind.equals("postpartumVisits")) {
+            Record delivery = records.find("deliveries",id);
+            if (delivery == null) throw ApiProblem.conflict("Record the delivery before postpartum care.");
+            LocalDate visitDate = date(input,"date");
+            LocalDate deliveryDate = date(delivery.data(),"date");
+            long daysAfterBirth = ChronoUnit.DAYS.between(deliveryDate,visitDate);
+            if (daysAfterBirth < 0) throw ApiProblem.bad("A postpartum visit cannot precede delivery.");
+            if (visitDate.isAfter(today()))
+                throw ApiProblem.bad("A completed postpartum visit cannot be dated in the future.");
+            input.put("dayAfterBirth",daysAfterBirth);
+        }
         String recordId = command(request).toString();
         if (kind.equals("deliveries")) {
             var existing = records.find("deliveries",id);

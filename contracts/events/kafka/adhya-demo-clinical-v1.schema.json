@@ -9,7 +9,7 @@
     "eventId": { "type": "string", "format": "uuid" },
     "schemaVersion": { "const": 1 },
     "eventType": {
-      "enum": ["clinical.patient.upserted", "clinical.observation.recorded", "clinical.delivery.recorded", "ops.appointment.recorded", "ops.chdr.recorded"]
+      "enum": ["clinical.patient.upserted", "clinical.observation.recorded", "clinical.delivery.recorded", "clinical.postpartum.recorded", "ops.appointment.recorded", "ops.chdr.recorded"]
     },
     "occurredAt": { "type": "string", "format": "date-time" },
     "fhirPatientId": { "type": "string", "pattern": "^(mother|child)-[A-Za-z0-9.-]+$" },

@@ -4,7 +4,7 @@ The local workspace starts without fixture accounts or patient records. It uses 
 
 ## Start on Windows
 
-Install Java 21, Maven, and Node.js 22.18 or later. Provision local PostgreSQL databases for IAM, clinical records, and care operations. Give each service a separate database owner. Start WSO2 FHIR R4 with its own database and start a Kafka broker. Use loopback addresses for all local services.
+Install Java 25, Maven, and Node.js 22.18 or later. Provision local PostgreSQL databases for IAM, clinical records, and care operations. Give each service a separate database owner. Start WSO2 FHIR R4 with its own database and start a Kafka broker. Use loopback addresses for all local services.
 
 Supply these environment variables to PowerShell from your private local configuration.
 

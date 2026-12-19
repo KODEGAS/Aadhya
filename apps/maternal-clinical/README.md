@@ -5,10 +5,9 @@ adapter. Clinical facts represented by FHIR resources remain canonical in WSO2 F
 local journal and projection data must be documented, rebuildable, and keyed by FHIR
 logical IDs.
 
-This first slice provides an independently buildable service and a liveness endpoint.
-Clinical routes, persistence migrations, FHIR profiles, and authorization filters are
-introduced in subsequent extraction steps. Until then, `apps/demo-api` remains the
-authoritative implementation for the integrated workspace.
+The service provides clinic-scoped pregnancy, delivery, and postpartum visit workflows.
+Postpartum records are stored as FHIR `Encounter` resources linked to the pregnancy
+`EpisodeOfCare`, with a local index, idempotency record, provenance, and outbox event.
 
 ## Run
 
@@ -23,13 +22,21 @@ configuration or fixtures.
 ## Boundary
 
 - Owns maternal, pregnancy, delivery, and child-linking clinical commands.
+- Owns postpartum visit recording and retrieval after a delivery is recorded.
 - Writes canonical clinical facts through the FHIR adapter.
 - Publishes versioned events through a transactional outbox.
 - Enforces patient, clinic, role, and mother-child authorization server-side.
 - Does not own IAM tables or care-operations workflow state.
-The maternal clinical service will provide maternal-care APIs and call WSO2 FHIR Server as the canonical FHIR R4 store. The planned first slice registers and retrieves clinic-scoped mother `Patient` resources; it does not implement pregnancy workflows or mother self-service access.
 
-- **Runtime:** Java 21, Spring Boot 3.
+### Postpartum visits
+
+- `GET /api/v1/pregnancies/{id}/postpartum-visits` lists visits for an authorized pregnancy.
+- `POST /api/v1/pregnancies/{id}/postpartum-visits` records a completed visit and requires an `Idempotency-Key`.
+- A visit must be dated on or after the recorded delivery and cannot be future-dated. The service derives `dayAfterBirth` from those dates.
+- Required visit fields: date, blood pressure, temperature in Celsius, uterine findings, lochia findings, breastfeeding status, and an integer EPDS score from 0 to 30. Family-planning notes are optional.
+- Records use FHIR `Encounter` with `episodeOfCare` pointing to the pregnancy. Each write includes provenance and emits `clinical.postpartum.recorded.v1`.
+
+- **Runtime:** Java 25, Spring Boot 3.
 - **FHIR client:** HAPI FHIR R4 client calling the private WSO2 FHIR Server endpoint. HAPI is a client library here, not a server.
 - **Ownership:** FHIR owns Patient demographics and clinical facts. The service database may own OPD sequence/idempotency metadata and an event outbox, but not a second editable patient record.
 - **Security:** Validate IAM-issued JWTs and enforce role plus clinic scope in this service. The exact IAM claims must be agreed with the IAM owner before end-to-end integration.

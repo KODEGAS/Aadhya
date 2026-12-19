@@ -12,6 +12,8 @@ type Field = {
   type?: "text" | "number" | "date" | "time";
   options?: string[];
   value?: string;
+  max?: number;
+  step?: number | "any";
   optional?: boolean;
 };
 const recordDate: Field = { name: "date", label: "Record date", type: "date" };
@@ -103,7 +105,6 @@ const actions = {
     label: "Record postpartum visit",
     fields: [
       recordDate,
-      { name: "dayAfterBirth", label: "Days after birth", type: "number" },
       { name: "bp", label: "Recorded blood pressure" },
       { name: "temperatureC", label: "Temperature (°C)", type: "number" },
       { name: "uterus", label: "Uterus findings" },
@@ -113,7 +114,7 @@ const actions = {
         label: "Breastfeeding",
         options: ["Exclusive", "Mixed", "Not breastfeeding"],
       },
-      { name: "epds", label: "Recorded EPDS score", type: "number" },
+      { name: "epds", label: "EPDS score (0–30)", type: "number", step: 1, max: 30 },
       { name: "contraception", label: "Family planning note", optional: true },
     ],
   },
@@ -143,10 +144,12 @@ export function ClinicalAction({
   kind,
   patientId,
   pregnancyId,
+  onSaved,
 }: {
   kind: Kind;
   patientId?: string;
   pregnancyId?: string;
+  onSaved?: (result: unknown) => void;
 }) {
   const { mutate } = useWorkspace();
   const [open, setOpen] = useState(false);
@@ -203,7 +206,8 @@ export function ClinicalAction({
     setBusy(true);
     setError("");
     try {
-      await mutate(path, "POST", body);
+      const result = await mutate(path, "POST", body);
+      onSaved?.(result);
       setOpen(false);
     } catch (error) {
       setError(error instanceof Error ? error.message : "Could not save the record.");
@@ -255,7 +259,11 @@ export function ClinicalAction({
                         : undefined)
                     }
                     required={!field.optional}
-                    {...(field.type === "number" && { step: "any", min: 0 })}
+                    {...(field.type === "number" && {
+                      step: field.step ?? "any",
+                      min: 0,
+                      ...(field.max !== undefined && { max: field.max }),
+                    })}
                   />
                 )}
               </label>

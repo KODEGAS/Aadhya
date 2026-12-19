@@ -7,6 +7,9 @@ import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -190,6 +193,88 @@ class ClinicalService {
         Index row = requireIndex("delivery", pregnancyId);
         authorize(actor, row.motherId(), row.clinic());
         return readRecord(row);
+    }
+
+    @Transactional
+    Map<String, Object> recordPostpartumVisit(String pregnancyId, ObjectNode input, String requestId,
+                                               ClinicalActorContext.Actor actor) {
+        requireProvider(actor);
+        requireRequestId(requestId);
+        Index pregnancy = requireIndex("pregnancy", pregnancyId);
+        authorize(actor, pregnancy.motherId(), pregnancy.clinic());
+        Index delivery = index("delivery", pregnancyId);
+        if (delivery == null) throw ApiProblem.conflict("Record the delivery before postpartum care.");
+        ObjectNode deliveryRecord = fhir.recordOf(fhir.find(delivery.fhirType(), delivery.fhirId()));
+        if (deliveryRecord == null) throw ApiProblem.unavailable("FHIR has not confirmed the delivery record.");
+
+        LocalDate deliveryDate = clinicalDate(deliveryRecord.path("date").asText(""));
+        LocalDate visitDate = clinicalDate(required(input, "date"));
+        long daysAfterBirth = ChronoUnit.DAYS.between(deliveryDate, visitDate);
+        if (daysAfterBirth < 0) throw ApiProblem.bad("A postpartum visit cannot precede delivery.");
+        if (visitDate.isAfter(LocalDate.now(ZoneId.of("Asia/Colombo"))))
+            throw ApiProblem.bad("A completed postpartum visit cannot be dated in the future.");
+
+        String bp = requiredText(input, "bp");
+        if (!bp.matches("\\d{1,3}/\\d{1,3}")) throw ApiProblem.bad("Check the blood pressure format.");
+        String[] pressures = bp.split("/");
+        if (Integer.parseInt(pressures[0]) == 0 || Integer.parseInt(pressures[1]) == 0)
+            throw ApiProblem.bad("Check the blood pressure format.");
+        String uterus = requiredText(input, "uterus");
+        String lochia = requiredText(input, "lochia");
+        String breastfeeding = requiredText(input, "breastfeeding");
+        if (!List.of("Exclusive", "Mixed", "Not breastfeeding").contains(breastfeeding))
+            throw ApiProblem.bad("Check the breastfeeding status.");
+        if (!input.path("temperatureC").isNumber()
+            || !Double.isFinite(input.path("temperatureC").asDouble())
+            || input.path("temperatureC").asDouble() < 25
+            || input.path("temperatureC").asDouble() > 45)
+            throw ApiProblem.bad("Check the temperature measurement.");
+        if (!input.path("epds").isIntegralNumber()
+            || input.path("epds").asInt(-1) < 0
+            || input.path("epds").asInt(31) > 30)
+            throw ApiProblem.bad("EPDS score must be an integer from 0 to 30.");
+        if (uterus.length() > 500 || lochia.length() > 500)
+            throw ApiProblem.bad("Postpartum findings must be 500 characters or fewer.");
+        if (input.hasNonNull("contraception") && !input.path("contraception").isTextual())
+            throw ApiProblem.bad("Family planning notes must be text.");
+        String contraception = input.path("contraception").asText("").strip();
+        if (contraception.length() > 500) throw ApiProblem.bad("Family planning notes must be 500 characters or fewer.");
+
+        String id = idFor("postpartum-visit", requestId);
+        ObjectNode record = json.createObjectNode()
+            .put("id", id)
+            .put("pregnancyId", pregnancyId)
+            .put("date", visitDate.toString())
+            .put("dayAfterBirth", daysAfterBirth)
+            .put("bp", bp)
+            .put("temperatureC", input.path("temperatureC").asDouble())
+            .put("uterus", uterus)
+            .put("lochia", lochia)
+            .put("breastfeeding", breastfeeding)
+            .put("epds", input.path("epds").asInt())
+            .put("provider", actor.name())
+            .put("clinic", pregnancy.clinic());
+        if (!contraception.isBlank()) record.put("contraception", contraception);
+
+        String hash = hash(input.toString());
+        Map<String, Object> prior = replay(requestId, hash);
+        if (prior != null) return prior;
+        String fhirId = "postpartum-visit-" + id;
+        guard("Encounter", fhirId, hash);
+        ObjectNode resource = fhir.postpartumVisit(id, pregnancy.motherId(), pregnancyId, record);
+        fhir.attachRecord(resource, record);
+        fhir.commit(requestId, actor.id(), pregnancy.clinic(), hash, resource);
+        remember("postpartum-visit", id, pregnancy.motherId(), pregnancy.clinic(), pregnancyId, null,
+            "Encounter", fhirId, "mother-" + pregnancy.motherId(), requestId, hash, actor,
+            "clinical.postpartum.recorded.v1", record);
+        return response("postpartum-visit", id, record, "Encounter/" + fhirId);
+    }
+
+    @Transactional(readOnly = true)
+    List<Map<String, Object>> postpartumVisits(String pregnancyId, ClinicalActorContext.Actor actor) {
+        Index pregnancy = requireIndex("pregnancy", pregnancyId);
+        authorize(actor, pregnancy.motherId(), pregnancy.clinic());
+        return list("postpartum-visit", pregnancyId).stream().map(this::readRecord).toList();
     }
 
     @Transactional(readOnly = true)
@@ -416,6 +501,19 @@ class ClinicalService {
         String value = input.path(field).asText("").strip();
         if (value.isBlank()) throw ApiProblem.bad(field + " is required.");
         return value;
+    }
+
+    private static String requiredText(ObjectNode input, String field) {
+        if (!input.path(field).isTextual()) throw ApiProblem.bad(field + " is required.");
+        return required(input, field);
+    }
+
+    private static LocalDate clinicalDate(String value) {
+        try {
+            return LocalDate.parse(value);
+        } catch (DateTimeParseException ex) {
+            throw ApiProblem.bad("Check the clinical date.");
+        }
     }
 
     private static String nullable(ObjectNode input, String field) {

@@ -14,7 +14,7 @@ The maternal clinical API is a separate Java service. It needs a standards-based
 
 1. Use **WSO2 FHIR Server v2.2.0** as the canonical clinical FHIR R4 store for the first maternal Patient slice. Pin the container release; do not use a floating `latest` tag.
 2. Run the WSO2 FHIR Server with its own PostgreSQL database. Do not share the IAM or maternal service database with the FHIR repository.
-3. The maternal service uses Java 21, Spring Boot 3, and an HAPI FHIR R4 REST client to call the WSO2 FHIR Server. It does not store a second editable copy of Patient demographics.
+3. The maternal service uses Java 25, Spring Boot 3, and an HAPI FHIR R4 REST client to call the WSO2 FHIR Server. It does not store a second editable copy of Patient demographics.
 4. WSO2 Micro Integrator's FHIR connector is not in the first maternal write path. Add a mediation layer only through a later architecture decision with a clear need.
 5. Keep the FHIR server on a private network. WSO2 FHIR Server delegates identity, authorization, and TLS termination to a gateway or ingress. WSO2 API Manager or an approved ingress protects any exposed FHIR endpoint; the maternal service also enforces patient- and clinic-scope authorization.
 6. Represent OPD numbers as `Patient.identifier` values under a deployment-configured identifier system. The FHIR logical resource ID is the internal record reference; OPD is never a database primary key.

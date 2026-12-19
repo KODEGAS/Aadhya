@@ -138,6 +138,17 @@ class FhirAdapter {
         return resource;
     }
 
+    ObjectNode postpartumVisit(String id, String patientId, String pregnancyId, ObjectNode input) {
+        var resource = mapper.createObjectNode().put("resourceType", "Encounter")
+            .put("id", "postpartum-visit-" + id).put("status", "finished");
+        resource.putObject("class").put("system", "http://terminology.hl7.org/CodeSystem/v3-ActCode").put("code", "AMB");
+        resource.putObject("subject").put("reference", "Patient/mother-" + patientId);
+        resource.putObject("period").put("start", input.path("date").asText());
+        resource.putArray("type").addObject().put("text", "Postpartum visit");
+        resource.putArray("episodeOfCare").addObject().put("reference", "EpisodeOfCare/pregnancy-" + pregnancyId);
+        return resource;
+    }
+
     ObjectNode medicationRequest(String id, String patientId, String actorId, ObjectNode input) {
         var resource = mapper.createObjectNode().put("resourceType", "MedicationRequest")
             .put("id", "medication-request-" + id).put("status", "active").put("intent", "order");

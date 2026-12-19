@@ -251,6 +251,7 @@ class ClinicalRecords {
             case "mothers", "children" -> "clinical.patient.upserted";
             case "observations" -> "clinical.observation.recorded";
             case "deliveries" -> "clinical.delivery.recorded";
+            case "postpartumVisits" -> "clinical.postpartum.recorded";
             case "appointments" -> "ops.appointment.recorded";
             default -> "ops.chdr.recorded";
         };

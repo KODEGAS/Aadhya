@@ -138,6 +138,41 @@ class ClinicalOriginTests {
         assertThat(db.queryForObject("SELECT count(*) FROM clinical_record", Integer.class)).isZero();
     }
 
+    @Test
+    void registrationKeepsThePatientFromDelivery() throws Exception {
+        MvcResult mother = postMother("""
+            {"name":"Synthetic Mother","dob":"1990-01-01","opd":"M3-REGISTRY"}
+            """, "registry-mother");
+        String maternalId = json.readTree(mother.getResponse().getContentAsString()).path("id").asText();
+        MvcResult episode = mvc.perform(post("/api/v1/patients/mothers/" + maternalId + "/pregnancies")
+                .header("Idempotency-Key", "registry-episode")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"lmp\":\"2024-01-01\"}"))
+            .andExpect(status().isCreated()).andReturn();
+        String pregnancyId = json.readTree(episode.getResponse().getContentAsString()).path("id").asText();
+        MvcResult delivery = mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/delivery")
+                .header("Idempotency-Key", "registry-delivery").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"date":"2024-10-01","baby":{"name":"Synthetic Child","sex":"F","weightKg":3.1}}
+                    """))
+            .andExpect(status().isCreated()).andReturn();
+        String childId = json.readTree(delivery.getResponse().getContentAsString()).path("data").path("childId").asText();
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "phm-registry", "Synthetic Midwife", "MIDWIFE", "Clinic A", ""));
+        String registration = """
+            {"existingChildId":"%s","motherId":"%s","name":"Synthetic Child",
+             "dob":"2024-10-01","sex":"F","regNo":"CHDR-REGISTRY"}
+            """.formatted(childId, maternalId);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(post("/api/v1/children").header("Idempotency-Key", "registry-complete")
+                    .contentType(MediaType.APPLICATION_JSON).content(registration))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(childId))
+                .andExpect(jsonPath("$.pregnancyId").value(pregnancyId));
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index WHERE kind='child'", Integer.class)).isEqualTo(1);
+        assertThat(fhir.read("Patient", "child-" + childId).path("identifier").path(0).path("value").asText())
+            .isEqualTo("CHDR-REGISTRY");
+    }
+
     private MvcResult postMother(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/patients/mothers")
                 .header("Idempotency-Key", key)

@@ -14,6 +14,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -21,6 +22,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class ClinicalService {
+    private static final Set<String> BLOOD_GROUPS = Set.of(
+        "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-");
+
     private final JdbcTemplate db;
     private final FhirAdapter fhir;
     private final ObjectMapper json;
@@ -37,20 +41,38 @@ class ClinicalService {
     Map<String, Object> registerMother(ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
         if (!actor.provider() && !actor.admin()) throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "Clinical provider access is required.");
         requireRequestId(requestId);
-        String opd = required(input, "opd");
-        String name = required(input, "name");
-        String dob = required(input, "dob");
-        if (LocalDate.parse(dob).isAfter(LocalDate.now())) throw ApiProblem.bad("Date of birth cannot be in the future.");
+        if (actor.clinic() == null || actor.clinic().isBlank())
+            throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "A clinic assignment is required for registration.");
+        String opd = requiredText(input, "opd");
+        String name = requiredText(input, "name");
+        String dob = requiredText(input, "dob");
+        if (clinicalDate(dob).isAfter(LocalDate.now())) throw ApiProblem.bad("Date of birth cannot be in the future.");
+        String bloodGroup = requiredText(input, "bloodGroup");
+        if (!BLOOD_GROUPS.contains(bloodGroup)) throw ApiProblem.bad("Blood group is invalid.");
+        String district = requiredText(input, "district");
+        if (district.codePointCount(0, district.length()) > 60)
+            throw ApiProblem.bad("District must be no more than 60 characters.");
+        String midwifeIamId = optionalText(input, "midwife");
+        if (midwifeIamId != null)
+            throw ApiProblem.unavailable("Midwife assignment requires an IAM user and role verification contract.");
         String id = idFor("mother", requestId);
-        ObjectNode record = input.deepCopy().put("id", id).put("clinic", actor.clinic()).put("registeredAt", LocalDate.now().toString());
+        ObjectNode record = input.deepCopy().put("id", id).put("clinic", actor.clinic())
+            .put("registeredAt", LocalDate.now().toString()).put("bloodGroup", bloodGroup).put("district", district);
         String hash = hash(input.toString());
         Map<String, Object> prior = replay(requestId, hash);
         if (prior != null) return prior;
         String fhirId = "mother-" + id;
         guard("Patient", fhirId, hash);
-        ObjectNode resource = fhir.patient(id, name, dob, opd);
-        fhir.attachRecord(resource, record);
-        fhir.commit(requestId, actor.id(), actor.clinic(), hash, resource);
+        String observationId = "blood-group-" + id;
+        guard("Observation", observationId, hash);
+        ObjectNode resource = fhir.patient(id, name, dob, opd, district, actor.clinic(), midwifeIamId);
+        ObjectNode fhirRecord = record.deepCopy();
+        fhirRecord.remove("clinic");
+        fhirRecord.remove("district");
+        fhirRecord.remove("bloodGroup");
+        fhir.attachRecord(resource, fhirRecord);
+        ObjectNode bloodGroupObservation = fhir.bloodGroupObservation(id, bloodGroup);
+        fhir.commit(requestId, actor.id(), actor.clinic(), hash, resource, bloodGroupObservation);
         remember("mother", id, id, actor.clinic(), null, opd.toLowerCase(), "Patient", fhirId, fhirId,
             requestId, hash, actor, "clinical.patient.upserted.v1", record);
         return response("mother", id, record, "Patient/" + fhirId);
@@ -415,6 +437,16 @@ class ClinicalService {
         ObjectNode resource = fhir.find(row.fhirType(), row.fhirId());
         ObjectNode data = fhir.recordOf(resource);
         if (data == null) throw ApiProblem.unavailable("FHIR has not confirmed the clinical record.");
+        if ("mother".equals(row.kind())) {
+            String clinic = resource.path("managingOrganization").path("identifier").path("value").asText(null);
+            String district = resource.path("address").path(0).path("district").asText(null);
+            ObjectNode bloodGroup = fhir.find("Observation", "blood-group-" + row.id());
+            String bloodGroupValue = bloodGroup == null ? null
+                : bloodGroup.path("valueCodeableConcept").path("text").asText(null);
+            if (clinic != null) data.put("clinic", clinic);
+            if (district != null) data.put("district", district);
+            if (bloodGroupValue != null && !bloodGroupValue.isBlank()) data.put("bloodGroup", bloodGroupValue);
+        }
         if ("medication-request".equals(row.kind())) return medicationView(row, data);
         if (row.kind().startsWith("chdr-")) return chdrView(row, data);
         return response(row.kind(), row.id(), data, row.fhirType() + "/" + row.fhirId());
@@ -518,6 +550,13 @@ class ClinicalService {
 
     private static String nullable(ObjectNode input, String field) {
         return input.hasNonNull(field) && !input.path(field).asText().isBlank() ? input.path(field).asText() : null;
+    }
+
+    private static String optionalText(ObjectNode input, String field) {
+        if (!input.has(field) || input.path(field).isNull()) return null;
+        if (!input.path(field).isTextual()) throw ApiProblem.bad(field + " must be text.");
+        String value = input.path(field).asText().strip();
+        return value.isEmpty() ? null : value;
     }
 
     private static void requireRequestId(String requestId) {

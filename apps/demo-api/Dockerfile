@@ -1,11 +1,11 @@
-FROM maven:3.9.9-eclipse-temurin-25 AS build
+FROM maven:3.9.12-eclipse-temurin-25 AS build
 
 WORKDIR /workspace
 COPY apps/demo-api/pom.xml ./pom.xml
 COPY apps/demo-api/src ./src
 RUN mvn -B -DskipTests package
 
-FROM eclipse-temurin:25-jre-jammy
+FROM eclipse-temurin:25-jre-noble
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \

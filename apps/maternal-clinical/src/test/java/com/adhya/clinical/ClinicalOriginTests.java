@@ -102,6 +102,149 @@ class ClinicalOriginTests {
         mvc.perform(get("/api/v1/patients/mothers/" + id)).andExpect(status().isForbidden());
     }
 
+    @Test
+    void createsPregnancyWithCalculatedEddAndRiskConditions() throws Exception {
+        String motherId = postMother(
+            "{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-P1\"}",
+            "mother-pregnancy-1").getResponse().getHeader("Location");
+        motherId = json.readTree(postMother(
+            "{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-P1\"}",
+            "mother-pregnancy-1").getResponse().getContentAsString()).path("id").asText();
+
+        String lmp = "2026-01-01";
+        String body = "{\"lmp\":\"" + lmp + "\",\"gravida\":2,\"para\":1,"
+            + "\"riskFactors\":[\"Gestational diabetes\",\"Hypertension\"]}";
+
+        MvcResult created = mvc.perform(post("/api/v1/patients/mothers/" + motherId + "/pregnancies")
+                .header("Idempotency-Key", "pregnancy-key-1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.data.edd").value("2026-10-08"))
+            .andExpect(jsonPath("$.data.riskFactors[0]").value("Gestational diabetes"))
+            .andExpect(jsonPath("$.data.riskFactors[1]").value("Hypertension"))
+            .andExpect(jsonPath("$.data.gestationalAge").exists())
+            .andExpect(jsonPath("$.data.trimester").exists())
+            .andReturn();
+
+        String pregnancyId = json.readTree(created.getResponse().getContentAsString()).path("id").asText();
+        ObjectNode episode = fhir.read("EpisodeOfCare", "pregnancy-" + pregnancyId);
+        assertThat(episode.path("period").path("start").asText()).isEqualTo(lmp);
+        assertThat(episode.path("period").path("end").asText()).isEqualTo("2026-10-08");
+        assertThat(episode.path("diagnosis").size()).isEqualTo(2);
+        assertThat(fhir.saved().stream().filter(r -> "Condition".equals(r.path("resourceType").asText())).count())
+            .isEqualTo(2);
+        assertThat(episode.path("extension").toString()).doesNotContain("gestationalAge");
+        assertThat(episode.path("extension").toString()).doesNotContain("trimester");
+    }
+
+    @Test
+    void rejectsFutureLmpAndDoesNotWrite() throws Exception {
+        String motherId = postMother(
+            "{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-P2\"}",
+            "mother-pregnancy-2").getResponse().getContentAsString();
+        motherId = json.readTree(motherId).path("id").asText();
+
+        mvc.perform(post("/api/v1/patients/mothers/" + motherId + "/pregnancies")
+                .header("Idempotency-Key", "pregnancy-future-lmp")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"lmp\":\"2099-01-01\",\"gravida\":1,\"para\":0,\"riskFactors\":[]}"))
+            .andExpect(status().isBadRequest());
+
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index WHERE kind='pregnancy'", Integer.class)).isZero();
+    }
+
+    @Test
+    void rejectsParaGreaterThanGravida() throws Exception {
+        String motherId = json.readTree(postMother(
+            "{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-P3\"}",
+            "mother-pregnancy-3").getResponse().getContentAsString()).path("id").asText();
+
+        mvc.perform(post("/api/v1/patients/mothers/" + motherId + "/pregnancies")
+                .header("Idempotency-Key", "pregnancy-bad-parity")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"lmp\":\"2026-01-01\",\"gravida\":1,\"para\":2,\"riskFactors\":[]}"))
+            .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void rejectsMoreThanTenRiskFactors() throws Exception {
+        String motherId = json.readTree(postMother(
+            "{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-P4\"}",
+            "mother-pregnancy-4").getResponse().getContentAsString()).path("id").asText();
+        String risks = "[\"R1\",\"R2\",\"R3\",\"R4\",\"R5\",\"R6\",\"R7\",\"R8\",\"R9\",\"R10\",\"R11\"]";
+
+        mvc.perform(post("/api/v1/patients/mothers/" + motherId + "/pregnancies")
+                .header("Idempotency-Key", "pregnancy-too-many-risks")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"lmp\":\"2026-01-01\",\"gravida\":1,\"para\":0,\"riskFactors\":" + risks + "}"))
+            .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void wrongClinicCannotCreatePregnancy() throws Exception {
+        String motherId = json.readTree(postMother(
+            "{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-P5\"}",
+            "mother-pregnancy-5").getResponse().getContentAsString()).path("id").asText();
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "doc-2", "Dr Other", "DOCTOR", "Clinic B", ""));
+
+        mvc.perform(post("/api/v1/patients/mothers/" + motherId + "/pregnancies")
+                .header("Idempotency-Key", "pregnancy-wrong-clinic")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"lmp\":\"2026-01-01\",\"gravida\":1,\"para\":0,\"riskFactors\":[]}"))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void acceptsExplicitEddAndReadsDerivedValues() throws Exception {
+        String motherId = json.readTree(postMother(
+            "{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-P6\"}",
+            "mother-pregnancy-6").getResponse().getContentAsString()).path("id").asText();
+
+        MvcResult created = mvc.perform(post("/api/v1/patients/mothers/" + motherId + "/pregnancies")
+                .header("Idempotency-Key", "pregnancy-explicit-edd")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"lmp\":\"2026-01-01\",\"edd\":\"2026-10-10\",\"gravida\":3,\"para\":2,"
+                    + "\"riskFactors\":[\"Anaemia\"]}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.data.edd").value("2026-10-10"))
+            .andExpect(jsonPath("$.data.riskFactors[0]").value("Anaemia"))
+            .andReturn();
+
+        String pregnancyId = json.readTree(created.getResponse().getContentAsString()).path("id").asText();
+        mvc.perform(get("/api/v1/pregnancies/" + pregnancyId))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.lmp").value("2026-01-01"))
+            .andExpect(jsonPath("$.data.edd").value("2026-10-10"))
+            .andExpect(jsonPath("$.data.gravida").value(3))
+            .andExpect(jsonPath("$.data.para").value(2))
+            .andExpect(jsonPath("$.data.riskFactors[0]").value("Anaemia"))
+            .andExpect(jsonPath("$.data.gestationalAge").exists())
+            .andExpect(jsonPath("$.data.trimester").exists());
+    }
+
+    @Test
+    void rejectsMissingLmpAndEddBeforeLmpWithoutWrites() throws Exception {
+        String motherId = json.readTree(postMother(
+            "{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-P7\"}",
+            "mother-pregnancy-7").getResponse().getContentAsString()).path("id").asText();
+
+        mvc.perform(post("/api/v1/patients/mothers/" + motherId + "/pregnancies")
+                .header("Idempotency-Key", "pregnancy-missing-lmp")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"gravida\":1,\"para\":0,\"riskFactors\":[]}"))
+            .andExpect(status().isBadRequest());
+
+        mvc.perform(post("/api/v1/patients/mothers/" + motherId + "/pregnancies")
+                .header("Idempotency-Key", "pregnancy-edd-before-lmp")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"lmp\":\"2026-01-10\",\"edd\":\"2026-01-09\",\"gravida\":1,\"para\":0,\"riskFactors\":[]}"))
+            .andExpect(status().isBadRequest());
+
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index WHERE kind='pregnancy'", Integer.class)).isZero();
+    }
+
     private MvcResult postMother(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/patients/mothers")
                 .header("Idempotency-Key", key)

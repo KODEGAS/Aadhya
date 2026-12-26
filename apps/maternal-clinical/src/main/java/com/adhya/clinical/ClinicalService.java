@@ -1,16 +1,19 @@
 package com.adhya.clinical;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.ArrayList;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -66,21 +69,55 @@ class ClinicalService {
         requireRequestId(requestId);
         Index mother = requireIndex("mother", motherId);
         authorize(actor, mother.motherId(), mother.clinic());
-        String lmp = required(input, "lmp");
-        LocalDate.parse(lmp);
+        String lmp = requiredText(input, "lmp");
+        LocalDate lmpDate = clinicalDate(lmp);
+        if (lmpDate.isAfter(LocalDate.now())) throw ApiProblem.bad("LMP cannot be in the future.");
+
+        LocalDate eddDate;
+        if (input.has("edd") && input.path("edd").isTextual() && !input.path("edd").asText().isBlank()) {
+            eddDate = clinicalDate(input.path("edd").asText().strip());
+        } else if (input.has("edd") && !input.path("edd").isNull() && !input.path("edd").isTextual()) {
+            throw ApiProblem.bad("EDD must be a date.");
+        } else {
+            eddDate = PregnancyMetrics.edd(lmpDate);
+        }
+        if (eddDate.isBefore(lmpDate)) throw ApiProblem.bad("EDD cannot be before LMP.");
+
+        int gravida = requiredNonNegativeInteger(input, "gravida");
+        int para = requiredNonNegativeInteger(input, "para");
+        if (para > gravida) throw ApiProblem.bad("Para cannot be greater than gravida.");
+        List<String> riskFactors = validateRiskFactors(input);
+
         String id = idFor("pregnancy", requestId);
-        ObjectNode record = input.deepCopy().put("id", id).put("motherId", motherId).put("status", "ACTIVE").put("clinic", mother.clinic());
+        ObjectNode record = input.deepCopy()
+            .put("id", id).put("motherId", motherId).put("status", "ACTIVE").put("clinic", mother.clinic())
+            .put("lmp", lmpDate.toString()).put("edd", eddDate.toString())
+            .put("gravida", gravida).put("para", para);
+        record.remove("riskFactors");
+        record.remove("gestationalAge");
+        record.remove("trimester");
         String hash = hash(input.toString());
         Map<String, Object> prior = replay(requestId, hash);
         if (prior != null) return prior;
         String fhirId = "pregnancy-" + id;
         guard("EpisodeOfCare", fhirId, hash);
-        ObjectNode resource = fhir.pregnancy(id, motherId, lmp);
+        List<String> riskFactorIds = new ArrayList<>();
+        for (int i = 0; i < riskFactors.size(); i++) {
+            String riskFactorId = "pregnancy-risk-" + id + "-" + i;
+            riskFactorIds.add(riskFactorId);
+            guard("Condition", riskFactorId, hash);
+        }
+        ObjectNode resource = fhir.pregnancy(id, motherId, lmpDate.toString(), eddDate.toString(), riskFactorIds);
         fhir.attachRecord(resource, record);
-        fhir.commit(requestId, actor.id(), mother.clinic(), hash, resource);
+        ObjectNode[] fhirResources = new ObjectNode[1 + riskFactors.size()];
+        fhirResources[0] = resource;
+        for (int i = 0; i < riskFactors.size(); i++) {
+            fhirResources[i + 1] = fhir.pregnancyRiskFactor(id, motherId, i, riskFactors.get(i));
+        }
+        fhir.commit(requestId, actor.id(), mother.clinic(), hash, fhirResources);
         remember("pregnancy", id, motherId, mother.clinic(), motherId, null, "EpisodeOfCare", fhirId, "mother-" + motherId,
             requestId, hash, actor, "clinical.pregnancy.created.v1", record);
-        return response("pregnancy", id, record, "EpisodeOfCare/" + fhirId);
+        return pregnancyResponse("pregnancy", id, record.deepCopy(), riskFactors, "EpisodeOfCare/" + fhirId);
     }
 
     @Transactional(readOnly = true)
@@ -330,6 +367,11 @@ class ClinicalService {
         ObjectNode resource = fhir.find(row.fhirType(), row.fhirId());
         ObjectNode data = fhir.recordOf(resource);
         if (data == null) throw ApiProblem.unavailable("FHIR has not confirmed the clinical record.");
+        if ("pregnancy".equals(row.kind())) {
+            List<String> riskFactors = riskFactorsFromFhir(resource);
+            return pregnancyResponse(row.kind(), row.id(), data.deepCopy(), riskFactors,
+                row.fhirType() + "/" + row.fhirId());
+        }
         if ("medication-request".equals(row.kind())) return medicationView(row, data);
         if (row.kind().startsWith("chdr-")) return chdrView(row, data);
         return response(row.kind(), row.id(), data, row.fhirType() + "/" + row.fhirId());
@@ -412,14 +454,106 @@ class ClinicalService {
         return Map.of("kind", kind, "id", id, "version", 1, "fhirReference", reference, "data", payload);
     }
 
+    private Map<String, Object> pregnancyResponse(String kind, String id, ObjectNode payload,
+                                                   List<String> riskFactors, String reference) {
+        payload.remove("gestationalAge");
+        payload.remove("gestationalAgeText");
+        payload.remove("gestationalAgeWeeks");
+        payload.remove("gestationalAgeDays");
+        payload.remove("trimester");
+        payload.remove("riskFactors");
+
+        LocalDate lmp = payload.has("lmp")
+            ? clinicalDate(payload.path("lmp").asText()) : null;
+        if (lmp != null) {
+            PregnancyMetrics metrics = PregnancyMetrics.calculate(lmp, LocalDate.now());
+            payload.putObject("gestationalAge")
+                .put("weeks", metrics.weeks())
+                .put("days", metrics.days())
+                .put("text", metrics.weeks() + " weeks " + metrics.days() + " days");
+            payload.put("gestationalAgeText", metrics.weeks() + " weeks " + metrics.days() + " days");
+            payload.put("gestationalAgeWeeks", metrics.weeks());
+            payload.put("gestationalAgeDays", metrics.days());
+            payload.put("trimester", metrics.trimester());
+        }
+        var risks = payload.putArray("riskFactors");
+        for (String riskFactor : riskFactors) risks.add(riskFactor);
+
+        var view = new LinkedHashMap<String, Object>();
+        view.put("kind", kind);
+        view.put("id", id);
+        view.put("version", 1);
+        view.put("fhirReference", reference);
+        view.put("data", payload);
+        return view;
+    }
+
+    private List<String> riskFactorsFromFhir(ObjectNode episode) {
+        if (episode == null) return List.of();
+        List<String> riskFactors = new ArrayList<>();
+        for (JsonNode diagnosis : episode.path("diagnosis")) {
+            String reference = diagnosis.path("condition").path("reference").asText("");
+            if (!reference.startsWith("Condition/")) continue;
+            ObjectNode condition = fhir.find("Condition", reference.substring("Condition/".length()));
+            if (condition == null) continue;
+            String riskFactor = condition.path("code").path("text").asText("").strip();
+            if (!riskFactor.isBlank()) riskFactors.add(riskFactor);
+        }
+        return riskFactors;
+    }
+
     private static String required(ObjectNode input, String field) {
         String value = input.path(field).asText("").strip();
         if (value.isBlank()) throw ApiProblem.bad(field + " is required.");
         return value;
     }
 
+    private static String requiredText(ObjectNode input, String field) {
+        if (!input.has(field) || !input.path(field).isTextual())
+            throw ApiProblem.bad(field + " is required.");
+        String value = input.path(field).asText().strip();
+        if (value.isBlank()) throw ApiProblem.bad(field + " is required.");
+        return value;
+    }
+
+    private static int requiredNonNegativeInteger(ObjectNode input, String field) {
+        if (!input.has(field) || !input.path(field).isIntegralNumber())
+            throw ApiProblem.bad(field + " must be a whole number.");
+        long value = input.path(field).longValue();
+        if (value < 0 || value > Integer.MAX_VALUE)
+            throw ApiProblem.bad(field + " must be a non-negative whole number.");
+        return (int) value;
+    }
+
+    private static List<String> validateRiskFactors(ObjectNode input) {
+        if (!input.has("riskFactors") || input.path("riskFactors").isNull())
+            return List.of();
+        if (!input.path("riskFactors").isArray())
+            throw ApiProblem.bad("riskFactors must be a list.");
+        if (input.path("riskFactors").size() > 10)
+            throw ApiProblem.bad("riskFactors cannot contain more than 10 items.");
+        List<String> result = new ArrayList<>();
+        for (JsonNode item : input.path("riskFactors")) {
+            if (!item.isTextual()) throw ApiProblem.bad("Each risk factor must be text.");
+            String value = item.asText().strip();
+            if (value.isBlank()) throw ApiProblem.bad("Risk factors cannot be blank.");
+            if (value.length() > 100)
+                throw ApiProblem.bad("Risk factors must be no more than 100 characters.");
+            result.add(value);
+        }
+        return result;
+    }
+
     private static String nullable(ObjectNode input, String field) {
         return input.hasNonNull(field) && !input.path(field).asText().isBlank() ? input.path(field).asText() : null;
+    }
+
+    private static LocalDate clinicalDate(String value) {
+        try {
+            return LocalDate.parse(value);
+        } catch (DateTimeParseException ex) {
+            throw ApiProblem.bad("A valid ISO date is required.");
+        }
     }
 
     private static void requireRequestId(String requestId) {

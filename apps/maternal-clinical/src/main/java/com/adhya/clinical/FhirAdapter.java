@@ -3,6 +3,7 @@ package com.adhya.clinical;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.time.LocalDate;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -83,10 +84,41 @@ class FhirAdapter {
     }
 
     ObjectNode pregnancy(String id, String patientId, String lmp) {
+        return pregnancy(id, patientId, lmp, PregnancyMetrics.edd(LocalDate.parse(lmp)).toString(), java.util.List.of());
+    }
+
+    ObjectNode pregnancy(String id, String patientId, String lmp, String edd,
+                         java.util.List<String> riskFactorIds) {
         var resource = mapper.createObjectNode().put("resourceType", "EpisodeOfCare")
             .put("id", "pregnancy-" + id).put("status", "active");
         resource.putObject("patient").put("reference", "Patient/mother-" + patientId);
-        resource.putObject("period").put("start", lmp);
+        resource.putObject("period").put("start", lmp).put("end", edd);
+        if (!riskFactorIds.isEmpty()) {
+            var diagnosis = resource.putArray("diagnosis");
+            for (String riskFactorId : riskFactorIds) {
+                var item = diagnosis.addObject();
+                item.putObject("role").put("text", "Pregnancy risk factor")
+                    .putArray("coding").addObject()
+                    .put("system", SYSTEM + "pregnancy-diagnosis-role")
+                    .put("code", "risk-factor").put("display", "Pregnancy risk factor");
+                item.putObject("condition").put("reference", "Condition/" + riskFactorId);
+            }
+        }
+        return resource;
+    }
+
+    ObjectNode pregnancyRiskFactor(String pregnancyId, String patientId, int index, String riskFactor) {
+        var resource = mapper.createObjectNode().put("resourceType", "Condition")
+            .put("id", "pregnancy-risk-" + pregnancyId + "-" + index)
+            .put("recordedDate", java.time.OffsetDateTime.now().toString());
+        resource.putObject("subject").put("reference", "Patient/mother-" + patientId);
+        resource.putObject("clinicalStatus").putArray("coding").addObject()
+            .put("system", "http://terminology.hl7.org/CodeSystem/condition-clinical")
+            .put("code", "active");
+        resource.putObject("code").put("text", riskFactor)
+            .putArray("coding").addObject().put("system", SYSTEM + "pregnancy-risk-factor")
+            .put("code", "risk-" + index).put("display", riskFactor);
+        resource.putArray("category").addObject().put("text", "Pregnancy risk factor");
         return resource;
     }
 

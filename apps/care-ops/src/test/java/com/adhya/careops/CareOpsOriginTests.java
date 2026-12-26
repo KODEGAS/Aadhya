@@ -314,6 +314,23 @@ class CareOpsOriginTests {
         assertThat(db.queryForObject("SELECT count(*) FROM ops_command", Integer.class)).isEqualTo(2);
     }
 
+    @Test
+    void bookingListsAreScopedAndDoNotExposeCommandHashes() throws Exception {
+        String id = bookingId("scoped-booking");
+        when(actors.identity(any())).thenReturn(new CareOpsActorContext.Actor(
+            "user-1", "Synthetic", "PATIENT", "Clinic A", "patient-1"));
+        mvc.perform(get("/api/v1/appointments")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].id").value(id))
+            .andExpect(jsonPath("$[0].command_hash").doesNotExist());
+        for (var other : java.util.List.of(
+                new CareOpsActorContext.Actor("user-2", "Synthetic", "PATIENT", "Clinic A", "patient-2"),
+                new CareOpsActorContext.Actor("doc-2", "Synthetic", "DOCTOR", "Clinic B", ""))) {
+            when(actors.identity(any())).thenReturn(other);
+            mvc.perform(get("/api/v1/appointments")).andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+        }
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

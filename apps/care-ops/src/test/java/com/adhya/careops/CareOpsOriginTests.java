@@ -257,6 +257,20 @@ class CareOpsOriginTests {
         assertThat(db.queryForObject("SELECT count(*) FROM appointment_workflow", Integer.class)).isZero();
     }
 
+    @Test
+    void invalidWindowsDoNotReserveTheBookingKey() throws Exception {
+        var body = (ObjectNode) json.readTree(appointmentBody("Synthetic visit"));
+        for (String end : java.util.List.of("2026-12-20T09:00:00Z", "2026-12-20T10:00:00+05:30",
+                "2026-12-20T09:30:00", "invalid")) {
+            mvc.perform(post("/api/v1/appointments").header("Idempotency-Key", "invalid-window")
+                    .contentType(MediaType.APPLICATION_JSON).content(body.put("endsAt", end).toString()))
+                .andExpect(status().isBadRequest());
+        }
+        assertThat(count("Appointment")).isZero();
+        postAppointment(appointmentBody("Synthetic visit"), "invalid-window");
+        assertThat(count("Appointment")).isEqualTo(1);
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

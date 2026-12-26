@@ -241,6 +241,22 @@ class CareOpsOriginTests {
         mvc.perform(post("/api/v1/alerts/test-alert-3/acknowledge")).andExpect(status().isForbidden());
     }
 
+    @Test
+    void bookingRejectsMissingIdentityAndNonClinicalRolesBeforeWriting() throws Exception {
+        for (var actor : java.util.List.of(
+                new CareOpsActorContext.Actor("", "Synthetic", "DOCTOR", "Clinic A", ""),
+                new CareOpsActorContext.Actor("user-1", "Synthetic", "PATIENT", "Clinic A", "patient-1"),
+                new CareOpsActorContext.Actor("admin-1", "Synthetic", "ADMIN", "Clinic A", ""))) {
+            when(actors.identity(any())).thenReturn(actor);
+            mvc.perform(post("/api/v1/appointments").header("Idempotency-Key", "denied-booking")
+                    .contentType(MediaType.APPLICATION_JSON).content(appointmentBody("Synthetic visit")))
+                .andExpect(actor.id().isEmpty() ? status().isUnauthorized() : status().isForbidden());
+        }
+        assertThat(count("Appointment")).isZero();
+        assertThat(count("Provenance")).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM appointment_workflow", Integer.class)).isZero();
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

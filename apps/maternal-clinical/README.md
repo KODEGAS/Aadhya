@@ -27,6 +27,14 @@ configuration or fixtures.
 - Publishes versioned events through a transactional outbox.
 - Enforces patient, clinic, role, and mother-child authorization server-side.
 - Does not own IAM tables or care-operations workflow state.
+
+### Pregnancy creation
+
+- `POST /api/v1/patients/mothers/{id}/pregnancies` requires `lmp`, `gravida`, and `para`. LMP must be a valid ISO date and cannot be in the future. `para` cannot be greater than `gravida`.
+- `edd` is optional. When omitted, it is calculated as LMP plus 280 days. A supplied EDD cannot be before LMP.
+- `riskFactors` is an optional list of at most 10 short text values (100 characters or fewer). Each value maps to a FHIR `Condition` resource linked from the pregnancy `EpisodeOfCare.diagnosis`.
+- Gestational age and trimester are calculated when the pregnancy is read. Gestational age is based on elapsed days from LMP: trimester 1 ends at 13 weeks 6 days, trimester 2 ends at 27 weeks 6 days, and trimester 3 follows. They are not stored as clinical facts.
+- Pregnancy reads and writes remain restricted to providers or admins from the mother's clinic. Wrong-clinic access returns 403.
 The maternal clinical service will provide maternal-care APIs and call WSO2 FHIR Server as the canonical FHIR R4 store. The planned first slice registers and retrieves clinic-scoped mother `Patient` resources; it does not implement pregnancy workflows or mother self-service access.
 
 - **Runtime:** Java 21, Spring Boot 3.

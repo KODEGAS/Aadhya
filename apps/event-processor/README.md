@@ -4,10 +4,8 @@ Spring Boot Kafka consumer boundary for documented, versioned events and derived
 alerts or workflow triggers. Consumers must be idempotent and define retry,
 dead-letter, replay, and failure behavior.
 
-This first slice provides an independently buildable service and a liveness endpoint.
-Clinical rules and consumers are introduced only after the event schemas and approved
-threshold sources are finalized. Until then, `apps/demo-api` remains the authoritative
-event implementation for the integrated workspace.
+The local Compose stack delivers clinical events and derived incidents on `adhya.workspace.clinical.v1`.
+This service consumes that topic and does not write clinical facts back to FHIR.
 
 ## Run
 

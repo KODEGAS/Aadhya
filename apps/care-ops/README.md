@@ -5,10 +5,8 @@ collection status, reminders, follow-ups, alerts, and operational projections.
 Store references to canonical FHIR resources instead of editable copies of clinical
 facts. Child Patient creation remains owned by the maternal clinical service.
 
-This first slice provides an independently buildable service and a liveness endpoint.
-Operational routes, Kafka consumers, persistence migrations, and authorization rules
-are introduced after the clinical event contracts are approved. Until then,
-`apps/demo-api` remains the authoritative implementation for the integrated workspace.
+The local Compose stack routes appointments, medication collection, alerts, and reminders to this service.
+Workflow rows store assignment and slots. Appointment and MedicationDispense facts are written to FHIR with Provenance.
 
 ## Run
 

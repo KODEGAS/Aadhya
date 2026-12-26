@@ -12,30 +12,23 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
-import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
-import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.util.backoff.FixedBackOff;
 
 @Component
+@Profile("!care-operations")
 class DemoEventWorker {
     private final String topic;
     private final Store clinical;
-    private final ClinicalRecords records;
-    private final CareOperations ops;
     private final KafkaTemplate<String, String> kafka;
     private final Admin broker;
 
-    DemoEventWorker(@Qualifier("clinicalStore") Store clinical, ClinicalRecords records,
-                    CareOperations ops, KafkaTemplate<String, String> kafka, Admin broker,
+    DemoEventWorker(@Qualifier("clinicalStore") Store clinical, KafkaTemplate<String, String> kafka, Admin broker,
                     @Value("${adhya.events-topic}") String topic) {
         this.clinical = clinical;
-        this.records = records;
-        this.ops = ops;
         this.kafka = kafka;
         this.broker = broker;
         this.topic = topic;
@@ -49,9 +42,6 @@ class DemoEventWorker {
     }
     @Bean(destroyMethod = "close") static Admin demoBroker(@Value("${spring.kafka.bootstrap-servers}") String bootstrap) {
         return Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG,bootstrap));
-    }
-    @Bean static DefaultErrorHandler demoKafkaErrors(KafkaTemplate<String,String> kafka) {
-        return new DefaultErrorHandler(new DeadLetterPublishingRecoverer(kafka), new FixedBackOff(1500, 3));
     }
 
     @Scheduled(fixedDelay = 1700)
@@ -75,14 +65,11 @@ class DemoEventWorker {
                     UPDATE event_outbox SET attempts=attempts+1,retry_at=now()+interval '15 seconds',
                      dead_lettered_at=CASE WHEN attempts >= 9 THEN now() ELSE NULL END WHERE id=?
                     """).param(event.id()).update();
-                LoggerFactory.getLogger(getClass()).warn("Delivery of demo event {} deferred", event.id());
+                LoggerFactory.getLogger(getClass()).warn("Delivery of clinical event {} deferred", event.id());
                 return;
             }
         }
     }
-
-    @KafkaListener(topics = "${adhya.events-topic}")
-    void process(String payload) { ops.project(records.parse(payload)); }
 
     int pending() {
         return clinical.db().sql("SELECT count(*) FROM event_outbox WHERE published_at IS NULL AND dead_lettered_at IS NULL")

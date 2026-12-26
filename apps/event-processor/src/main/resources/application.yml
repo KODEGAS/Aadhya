@@ -25,7 +25,7 @@ spring:
 
 adhya:
   events-topic: ${ADHYA_EVENTS_TOPIC:adhya.workspace.clinical.v1}
-  incidents-topic: ${ADHYA_INCIDENTS_TOPIC:adhya.incidents.v1}
+  incidents-topic: ${ADHYA_INCIDENTS_TOPIC:adhya.workspace.clinical.v1}
 
 management:
   endpoints:

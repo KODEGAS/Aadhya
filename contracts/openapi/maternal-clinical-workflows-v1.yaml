@@ -7,7 +7,8 @@ info:
     resource and a Provenance whose target is that resource. meta.source is
     urn:adhya:maternal-clinical:{commandId}. PostgreSQL stores the command status and an identifier
     index only. A repeated Idempotency-Key with the same body returns the same FHIR resource. A
-    different body for that key returns 409.
+    different body for that key returns 409. Portal summary and clinic reports read those FHIR
+    records. Creating a clinic writes one Organization and one Location.
 servers:
   - url: /api/v1
 security:
@@ -29,12 +30,117 @@ paths:
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ChdrRecord' } } } }
       responses: { '201': { description: FHIR QuestionnaireResponse, Observation, or Immunization created } }
+  /children/{childId}/{section}/{recordId}:
+    parameters:
+      - { $ref: '#/components/parameters/ChildId' }
+      - { name: section, in: path, required: true, schema: { type: string, enum: [growth, vaccinations, visits, feeding, supplements, assessments, dental, risks, special-care] } }
+      - { name: recordId, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: correctChildSection
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RecordRevision' } } } }
+      responses:
+        '200': { description: Existing FHIR record revised with prior version and correction Provenance }
+        '403': { description: Scoped midwife role required }
+        '409': { description: Record version changed or idempotency key conflicts }
+  /children/{childId}/{section}/{recordId}/verify:
+    parameters:
+      - { $ref: '#/components/parameters/ChildId' }
+      - { name: section, in: path, required: true, schema: { type: string, enum: [assessments, dental] } }
+      - { name: recordId, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: verifyChildAssessment
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RecordRevision' } } } }
+      responses:
+        '200': { description: Recorded verifier, optional referral or follow-up, and Provenance }
+        '403': { description: Scoped midwife or doctor role required }
+        '409': { description: Record version changed or idempotency key conflicts }
+  /children/{childId}/vaccine-forecast:
+    parameters: [{ $ref: '#/components/parameters/ChildId' }]
+    get:
+      operationId: readVaccineForecast
+      responses: { '200': { description: Derived forecast and policy version, empty when no policy applies } }
+    post:
+      operationId: publishVaccineForecast
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '200': { description: FHIR ImmunizationRecommendation published with Provenance }
+        '403': { description: Scoped midwife or clinical provider required }
+        '409': { description: No approved policy applies or key conflicts }
+  /fhir/Patient/{patientId}:
+    parameters: [{ $ref: '#/components/parameters/PatientId' }]
+    get:
+      operationId: exportPatient
+      responses:
+        '200': { description: Scoped FHIR Patient with internal record extensions removed }
+        '403': { description: Export scope denied }
+  /fhir/Patient/{patientId}/$everything:
+    parameters: [{ $ref: '#/components/parameters/PatientId' }]
+    get:
+      operationId: exportPatientEverything
+      parameters: [{ name: page, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 1 } }]
+      responses:
+        '200': { description: Patient-scoped FHIR Bundle with up to 100 entries and a same-origin next link }
+        '403': { description: Export scope denied }
+        '503': { description: Upstream export unavailable or unsupported pagination }
+  /portal/summary:
+    get:
+      operationId: portalSummary
+      responses:
+        '200': { description: Workspace read model assembled from FHIR records in the caller scope }
+        '401': { description: Authentication required }
+  /admin/clinics:
+    post:
+      operationId: createClinic
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, district, type, address]
+              properties:
+                name: { type: string, maxLength: 120 }
+                district: { type: string, maxLength: 100 }
+                type: { type: string, enum: ["MOH clinic", Hospital] }
+                address: { type: string, maxLength: 300 }
+                phone: { type: string, maxLength: 80 }
+                lead: { type: string, maxLength: 100 }
+      responses:
+        '201': { description: Organization, Location, and Provenance written }
+        '403': { description: Administrator role required }
+        '409': { description: Idempotency-Key was already used for a different clinic }
+  /reports/clinic-summary:
+    get:
+      operationId: clinicSummary
+      responses:
+        '200': { description: Clinic counts taken from FHIR records and fulfilled Appointments }
+        '403': { description: Clinical provider access is required }
+  /admin/health:
+    get:
+      operationId: platformHealth
+      responses:
+        '200': { description: IAM, maternal clinical, care operations, and FHIR metadata status }
+        '403': { description: Administrator role required }
 components:
   parameters:
     PatientId: { name: patientId, in: path, required: true, schema: { type: string, minLength: 1 } }
     ChildId: { name: childId, in: path, required: true, schema: { type: string, minLength: 1 } }
     IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 80 } }
   schemas:
+    RecordRevision:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+        reason: { type: string, maxLength: 500 }
+        correctionReason: { type: string, maxLength: 500 }
+        followUp: { type: [string, 'null'], format: date }
+        referral: { type: [string, 'null'] }
+        reviewRequired: { type: [boolean, 'null'] }
+      anyOf: [{ required: [reason] }, { required: [correctionReason] }]
     MedicationRequest:
       type: object
       required: [medication, dosage]
@@ -54,4 +160,4 @@ components:
         value: { type: object }
         encounterFhirId: { type: string }
   securitySchemes:
-    gatewaySession: { type: apiKey, in: cookie, name: adhya_session }
+    gatewaySession: { type: apiKey, in: cookie, name: ADHYA_SESSION }

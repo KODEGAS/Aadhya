@@ -14,10 +14,12 @@ import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.stream.Stream;
 import org.springframework.http.HttpStatus;
+import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @RestController
+@Profile("!care-operations")
 @RequestMapping("/api/v1")
 class DemoApi {
     private static final List<String> CLINICAL_TYPES = List.of("mothers","pregnancies","observations","ultrasounds",
@@ -26,21 +28,29 @@ class DemoApi {
         "growth","growth","vaccinations","vaccines","visits","visits","feeding","feeding",
         "supplements","supplements","assessments","assessments","dental","dental","risks","risks",
         "special-care","special");
+    private static final Set<String> CLEARABLE_CHDR_FIELDS = Set.of(
+        "aefi","bcgScar","remarks","skin","eyes","cord","stool","complications","tempC","ebf",
+        "attachment","nextClinic","nextEducation","recommendations","slot","cf","familyFood",
+        "cfStartMonths","cfStartDays","bfStopYears","bfStopMonths","quantity","nextDue","followUp",
+        "observations","referral","action","followUpResult","reason","abnormal","followObs",
+        "heightCm","intervention","supplementDate");
     private static final Map<String, String> PREGNANCY_PATHS = Map.of(
         "observations","observations","ultrasounds","ultrasounds","delivery","deliveries","postpartum-visits","postpartumVisits");
     private final ActorContext actorContext;
     private final ClinicalRecords records;
-    private final CareOperations operations;
+    private final Operations operations;
     private final DemoEventWorker events;
     private final FhirAdapter fhir;
+    private final CareCalendar calendar;
 
-    DemoApi(ActorContext actorContext, ClinicalRecords records, CareOperations operations,
-            DemoEventWorker events, FhirAdapter fhir) {
+    DemoApi(ActorContext actorContext, ClinicalRecords records, Operations operations,
+            DemoEventWorker events, FhirAdapter fhir, CareCalendar calendar) {
         this.actorContext = actorContext;
         this.records = records;
         this.operations = operations;
         this.events = events;
         this.fhir = fhir;
+        this.calendar = calendar;
     }
 
     @GetMapping("/portal/summary")
@@ -71,13 +81,16 @@ class DemoApi {
         for (String kind : DemoSeed.CHILD_RECORDS) {
             chdr.put(kind, actor.admin() ? List.of() : visible(kind,actor).stream().map(row -> childView(row, actor)).toList());
         }
-        chdr.put("acks",operations.reminderAcks(children.stream().map(Record::id).toList()));
+        var reminders = reminders(actor);
+        chdr.put("reminders",reminders);
+        chdr.put("forecasts",calendar.forecasts(children));
+        chdr.put("acks",operations.reminderAcks(reminders.stream().map(CareCalendar.Reminder::scopeId).distinct().toList()));
         var audit = records.auditLog();
         var scopedChildAudit = new ArrayList<Map<String,Object>>();
         if (!actor.mother() && !children.isEmpty()) for (var item : audit) {
             String[] segments = item.get("resource").toString().split("/", 2);
             String action = item.get("action").toString();
-            if (segments.length != 2 || !Set.of("UPDATE","CREATE").contains(action)) continue;
+            if (segments.length != 2 || !Set.of("UPDATE","CREATE","VERIFY").contains(action)) continue;
             Record subject = records.find(segments[0],segments[1]);
             if (subject != null && subject.child() != null
                 && children.stream().anyMatch(child -> child.id().equals(subject.child()))) {
@@ -277,6 +290,34 @@ class DemoApi {
         return view(scoped("children",id,actorContext.identity(request),request));
     }
 
+    @GetMapping("/children/{id}/vaccine-forecast")
+    CareCalendar.Forecast vaccineForecast(@PathVariable String id,HttpServletRequest request) {
+        return calendar.forecast(scoped("children",id,actorContext.identity(request),request));
+    }
+
+    @PostMapping("/children/{id}/vaccine-forecast")
+    ObjectNode publishForecast(@PathVariable String id,HttpServletRequest request) {
+        Actor actor = actorContext.identity(request);
+        if (!actor.midwife() && !actor.provider()) throw ApiProblem.forbidden();
+        Record child = scoped("children",id,actor,request);
+        CareCalendar.Forecast forecast = calendar.forecast(child);
+        if (forecast.policyVersion() == null || forecast.entries().isEmpty())
+            throw ApiProblem.conflict("No active vaccination policy applies to this child.");
+        var snapshot = instance.objectNode().put("policyVersion",forecast.policyVersion())
+            .put("source",forecast.source()).put("asOf",forecast.asOf().toString());
+        var doses = snapshot.putArray("entries");
+        for (var dose : forecast.entries()) {
+            var entry = doses.addObject().put("code",dose.code()).put("label",dose.label())
+                .put("dose",dose.dose()).put("status",dose.status());
+            if (dose.due() != null) entry.put("due",dose.due().toString());
+            if (dose.immunizationId() != null) entry.put("immunizationId",dose.immunizationId());
+        }
+        Record previous = records.find("vaccineForecasts",id);
+        return view(records.save(command(request),new Record("vaccineForecasts",id,child.mother(),id,
+            snapshot,previous == null ? 1 : previous.version()+1),actor,
+            previous == null ? "CREATE" : "UPDATE",snapshot,true));
+    }
+
     @PostMapping("/children")
     @ResponseStatus(HttpStatus.CREATED)
     ObjectNode child(@RequestBody ObjectNode body,HttpServletRequest request) {
@@ -315,45 +356,103 @@ class DemoApi {
     ObjectNode childEntry(@PathVariable String id,@PathVariable String section,@RequestBody ObjectNode body,
                           HttpServletRequest request) {
         Actor actor = actorContext.identity(request);
-        if (!actor.midwife()) throw ApiProblem.forbidden();
+        if (!actor.midwife() && !(actor.mother() && section.equals("assessments"))) throw ApiProblem.forbidden();
         Record child = scoped("children",id,actor,request);
         String kind = CHDR_PATHS.get(section);
-        var value = childInput(kind,body,child);
+        var allowed = body.deepCopy();
+        if (actor.mother()) allowed.remove(List.of("followUp","referral","reviewRequired","status"));
+        var value = childInput(kind,allowed,child);
+        if (kind.equals("assessments")) value.put("observer",actor.mother() ? "PARENT" : "PHM");
+        if (kind.equals("vaccines") || kind.equals("special")) value.put("officer",actor.name());
+        if (kind.equals("supplements")) value.put("worker",actor.name());
         return write(kind,command(request).toString(),child.mother(),id,value,body,actor,request);
     }
 
-    @PatchMapping("/children/{id}/growth/{entry}")
-    ObjectNode correctGrowth(@PathVariable String id,@PathVariable String entry,@RequestBody ObjectNode body,
-                             HttpServletRequest request) {
+    @PatchMapping("/children/{id}/{section:growth|vaccinations|visits|feeding|supplements|assessments|dental|risks|special-care}/{entry}")
+    ObjectNode correctChildEntry(@PathVariable String id,@PathVariable String section,@PathVariable String entry,
+                                 @RequestBody ObjectNode body,HttpServletRequest request) {
         Actor actor = actorContext.identity(request);
         if (!actor.midwife()) throw ApiProblem.forbidden();
         Record child = scoped("children",id,actor,request);
-        Record before = scoped("growth",entry,actor,request);
+        String kind = CHDR_PATHS.get(section);
+        Record before = scoped(kind,entry,actor,request);
         if (!Objects.equals(id,before.child())) throw ApiProblem.absent();
-        String reason = text(body,"reason",500);
-        if (!body.path("version").isIntegralNumber()) throw ApiProblem.bad("The record version is required.");
+        var merged = before.data().deepCopy();
+        merged.setAll(body);
+        if (kind.equals("special") && !body.has("correctionReason") && body.has("reason")) {
+            if (before.data().has("reason")) merged.set("reason",before.data().get("reason"));
+            else merged.remove("reason");
+        }
+        if (kind.equals("assessments")) {
+            merged.set("kind",before.data().get("kind"));
+            merged.set("slot",before.data().get("slot"));
+        }
+        var changes = childInput(kind,merged,child);
+        changes.remove("observer");
+        if (kind.equals("assessments")) changes.put("status","DRAFT");
+        return reviseChildRecord(before, changes, body, actor, false, request);
+    }
+
+    @PatchMapping("/children/{id}/{section:assessments|dental}/{entry}/verify")
+    ObjectNode verifyChildEntry(@PathVariable String id,@PathVariable String section,@PathVariable String entry,
+                                @RequestBody ObjectNode body,HttpServletRequest request) {
+        Actor actor = actorContext.identity(request);
+        if (!actor.midwife() && !"DOCTOR".equals(actor.role())) throw ApiProblem.forbidden();
+        scoped("children",id,actor,request);
+        Record record = scoped(CHDR_PATHS.get(section),entry,actor,request);
+        if (!Objects.equals(id,record.child())) throw ApiProblem.absent();
+        var changes = fields(body,"referral","followUp","reviewRequired");
+        if (changes.has("reviewRequired") && !changes.get("reviewRequired").isBoolean())
+            throw ApiProblem.bad("Set whether the assessment needs review.");
+        if (changes.has("followUp")) date(changes,"followUp");
+        if (section.equals("assessments") && changes.has("referral"))
+            choice(changes,"referral","NONE","REFERRED","COMPLETED");
+        String verifier = actor.midwife() ? "phm" : "mo";
+        changes.put(verifier + "Verified",actor.name());
+        changes.put(verifier + "VerifiedBy",actor.id());
+        changes.put(verifier + "VerifiedAt",OffsetDateTime.now().toString());
+        changes.put("status","VERIFIED");
+        return reviseChildRecord(record, changes, body, actor, true, request);
+    }
+
+    private ObjectNode reviseChildRecord(Record before,ObjectNode changes,ObjectNode body,Actor actor,
+                                         boolean verification,HttpServletRequest request) {
+        String reason = text(body,body.has("correctionReason") ? "correctionReason" : "reason",500);
+        if (!body.path("version").isIntegralNumber() || body.path("version").asInt() < 1)
+            throw ApiProblem.bad("The record version is required.");
         int version = body.path("version").asInt();
         var corrected = before.data().deepCopy();
         UUID command = command(request);
         if (before.version() != version && !command.toString().equals(corrected.path("lastCorrectionId").asText()))
             throw ApiProblem.conflict("Another editor changed this measurement. Reload before correcting it.");
-        corrected.setAll(childInput("growth",body,child));
         if (before.version() == version) {
+            corrected.setAll(changes);
+            var clearable = verification ? Set.of("referral","followUp") : CLEARABLE_CHDR_FIELDS;
+            for (String field : clearable) {
+                if (body.path(field).isNull() && !changes.has(field)) corrected.remove(field);
+            }
+            if (!verification && Set.of("assessments","dental").contains(before.kind())) {
+                corrected.remove(List.of("phmVerified","phmVerifiedBy","phmVerifiedAt",
+                    "moVerified","moVerifiedBy","moVerifiedAt"));
+                corrected.put("status","DRAFT");
+            }
             var history = corrected.withArray("history");
             var previous = before.data().deepCopy();
             previous.remove(List.of("history","lastCorrectionId"));
             history.addObject().put("at",OffsetDateTime.now().toString()).put("by",actor.name())
+                .put("actorId",actor.id())
                 .put("reason",reason).set("before",previous);
             corrected.put("lastCorrectionId",command.toString()).put("updatedAt",OffsetDateTime.now().toString());
         }
-        return view(records.save(command,new Record("growth",entry,child.mother(),id,corrected,version+1),
-            actor,"UPDATE",body,true));
+        return view(records.save(command,new Record(before.kind(),before.id(),before.mother(),before.child(),corrected,version+1),
+            actor,verification ? "VERIFY" : "UPDATE",body,true));
     }
 
     private ObjectNode childInput(String kind,ObjectNode body,Record child) {
         ObjectNode value = switch(kind) {
             case "growth" -> {
-                var item = fields(body,"date","weightKg","heightCm","method","observations","followUp");
+                var item = fields(body,"date","weightKg","heightCm","method","observations","followUp",
+                    "intervention","supplementDate","reviewRequired");
                 positive(item,"weightKg"); if (item.hasNonNull("heightCm")) positive(item,"heightCm");
                 choice(item,"method","STANDING","RECUMBENT"); yield item;
             }
@@ -366,7 +465,8 @@ class DemoApi {
                     "complications","nextClinic","nextEducation","recommendations");
                 nonnegative(item,"n"); yield item;
             }
-            case "feeding" -> fields(body,"date","slot","ebf","cf","familyFood","remarks");
+            case "feeding" -> fields(body,"date","slot","ebf","cf","familyFood","remarks",
+                "cfStartMonths","cfStartDays","bfStopYears","bfStopMonths");
             case "supplements" -> {
                 var item = fields(body,"date","type","slotMonths","quantity","nextDue","remarks");
                 choice(item,"type","VITAMIN_A","MICRONUTRIENT","DEWORMING"); yield item;
@@ -374,14 +474,40 @@ class DemoApi {
             case "assessments" -> {
                 var item = fields(body,"date","kind","slot","answers","observer","status","remarks","followUp","referral");
                 choice(item,"kind","vision","hearing","development");
-                if (!item.path("answers").isObject() || item.path("answers").size() > 80)
+                nonnegative(item,"slot");
+                var answers = item.path("answers");
+                if (!answers.isObject() || answers.isEmpty() || answers.size() > 80)
                     throw ApiProblem.bad("Provide the assessment answers.");
-                yield item.put("observer","PHM").put("status","DRAFT");
+                answers.forEach(answer -> {
+                    if (!answer.isTextual() || !Set.of("YES","NO","NA").contains(answer.asText()))
+                        throw ApiProblem.bad("Check the assessment answers.");
+                });
+                if (item.has("referral")) choice(item,"referral","NONE","REFERRED","COMPLETED");
+                yield item.put("status","DRAFT");
             }
-            case "dental" -> fields(body,"date","slotMonths","teeth","condition","observations","followUp");
-            case "risks" -> fields(body,"identified","code","description","visitDates","status","action","followUp","followUpResult");
-            default -> fields(body,"date","concern","condition","reason","abnormal","action","referral","followObs");
+            case "dental" -> {
+                var item = fields(body,"date","slotMonths","teeth","condition","observations","followUp","referral");
+                nonnegative(item,"teeth");
+                choice(item,"condition","HEALTHY","UNHEALTHY");
+                yield item.put("status","DRAFT");
+            }
+            case "risks" -> {
+                var item = fields(body,"identified","code","description","visitDates","status","action","followUp","followUpResult");
+                text(item,"code",64); text(item,"description",500);
+                choice(item,"status","OPEN","MONITORING","RESOLVED");
+                if (!item.path("visitDates").isArray()) item.putArray("visitDates");
+                item.path("visitDates").forEach(visitDate -> date(instance.objectNode().set("date",visitDate),"date"));
+                yield item;
+            }
+            default -> {
+                var item = fields(body,"date","concern","condition","reason","abnormal","action","referral","followObs","followUp");
+                text(item,"concern",400);
+                choice(item,"condition","OPEN","IMPROVING","RESOLVED");
+                yield item;
+            }
         };
+        for (String field : List.of("followUp","supplementDate","nextDue","nextClinic","nextEducation"))
+            if (value.has(field)) date(value,field);
         LocalDate recorded = date(value, kind.equals("risks") ? "identified" : "date");
         LocalDate birth = LocalDate.parse(child.data().path("dob").asText());
         if (recorded.isBefore(birth) || recorded.isAfter(today()) || !recorded.isBefore(birth.plusMonths(61)))
@@ -463,6 +589,17 @@ class DemoApi {
     @GetMapping({"/notifications","/alerts"})
     List<Map<String,Object>> alerts(HttpServletRequest request) { return operations.alerts(actorContext.identity(request)); }
 
+    @GetMapping("/notifications/reminders")
+    List<CareCalendar.Reminder> reminderList(HttpServletRequest request) {
+        return reminders(actorContext.identity(request));
+    }
+
+    private List<CareCalendar.Reminder> reminders(Actor actor) {
+        var reminders = calendar.reminders(actor);
+        if (!reminders.isEmpty()) operations.deliverReminders(reminders,actor);
+        return reminders;
+    }
+
     @GetMapping(value="/notifications/stream",produces="text/event-stream")
     SseEmitter notifications(HttpServletRequest request) throws java.io.IOException {
         var scope = actorContext.identity(request);
@@ -482,8 +619,22 @@ class DemoApi {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void acknowledgeReminder(@PathVariable String id,@RequestBody ObjectNode body,HttpServletRequest request) {
         Actor actor = actorContext.identity(request);
-        operations.acknowledgeReminder(text(body,"key",200),scoped("children",id,actor,request),
-            actor,ActorContext.requestId(request));
+        acknowledgeReminder(id, "children", body, actor, request);
+    }
+
+    @PostMapping("/appointments/{id}/reminders/acknowledge")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void acknowledgeAppointmentReminder(@PathVariable String id,@RequestBody ObjectNode body,HttpServletRequest request) {
+        acknowledgeReminder(id, "appointments", body, actorContext.identity(request), request);
+    }
+
+    private void acknowledgeReminder(String id,String kind,ObjectNode body,Actor actor,HttpServletRequest request) {
+        if (!actor.midwife()) throw ApiProblem.forbidden();
+        String key = text(body,"key",200);
+        Record subject = scoped(kind,id,actor,request);
+        if (calendar.reminders(actor).stream().noneMatch(reminder ->
+            key.equals(reminder.key()) && id.equals(reminder.scopeId()))) throw ApiProblem.absent();
+        operations.acknowledgeReminder(key,subject,actor,ActorContext.requestId(request));
     }
 
     @GetMapping(value="/fhir/Patient/{id}",produces="application/fhir+json")

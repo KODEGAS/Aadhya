@@ -25,6 +25,26 @@ class MemoryFhirStore implements FhirStore {
         return found == null ? null : found.deepCopy();
     }
 
+    @Override
+    public List<ObjectNode> search(String type, String field, String value) {
+        var found = new ArrayList<ObjectNode>();
+        resources.values().forEach(resource -> {
+            if (type.equals(resource.path("resourceType").asText()) && value.equals(resource.path(field).asText()))
+                found.add(resource.deepCopy());
+        });
+        return found;
+    }
+
+    @Override
+    public ObjectNode patientEverything(String id) {
+        ObjectNode patient = read("Patient", id);
+        if (patient == null) return null;
+        var bundle = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+            .put("resourceType", "Bundle").put("type", "searchset");
+        bundle.putArray("entry").addObject().set("resource", patient);
+        return bundle;
+    }
+
     void clear() { resources.clear(); }
 
     int size() { return resources.size(); }

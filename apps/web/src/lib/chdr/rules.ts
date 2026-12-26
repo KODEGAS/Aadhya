@@ -212,12 +212,15 @@ export type NotifType =
   | "SCREEN_CONCERN"
   | "FOLLOW_UP"
   | "SUPPLEMENT_DUE"
-  | "ASSESSMENT_DUE";
+  | "ASSESSMENT_DUE"
+  | "APPOINTMENT_DUE"
+  | "APPOINTMENT_MISSED";
 export interface Notif {
   key: string;
   type: NotifType;
   childId: string;
   childName: string;
+  appointmentId?: string;
   date: string;
   detail: string;
   recipients: ("MOTHER" | "PHM")[];

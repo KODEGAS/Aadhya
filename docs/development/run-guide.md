@@ -33,7 +33,6 @@ The default stack includes:
 |---|---|
 | `web` | Next.js app and same-origin API gateway; the only published default port |
 | `iam` | Identity and access management |
-| `demo-api` | Compatibility backend for routes not yet moved to extracted services |
 | `maternal-clinical` | Maternal clinical API and FHIR adapter |
 | `care-ops` | Care-operations workflows |
 | `event-processor` | Event processing |
@@ -41,7 +40,23 @@ The default stack includes:
 | `fhir-postgres`, `fhir-server` | Private FHIR R4 persistence and server |
 | `kafka` | Private event broker |
 
-Backend, database, broker, and FHIR ports are private to the Compose networks. Only the web app is published on loopback. `demo-api` remains enabled as a compatibility fallback; the gateway routes configured clinical and care-operations paths to their extracted services.
+Backend, database, broker, and FHIR ports are private to the Compose networks. Only the web app is published on loopback. The gateway sends each route to IAM, maternal clinical, or care operations. Clinical and derived incident events use the Kafka topic `adhya.workspace.clinical.v1`. An existing PostgreSQL volume created before this change still contains the unused `adhya_demo_clinical` and `adhya_demo_ops` databases; `docker compose down -v` recreates the volume without them. Do not copy `record_projection` into a service database.
+
+### Verify the extracted workspace
+
+Run `node apps/web/scripts/check-extracted-workspace.mjs` against a disposable
+local stack. Set `ADHYA_TEST_WEB_URL`, `ADHYA_TEST_ADMIN_EMAIL`, and
+`ADHYA_TEST_ADMIN_PASSWORD_FILE`. The script creates synthetic clinics,
+accounts and records, and updates its private password file on the test
+administrator's first sign-in.
+
+Maternal Clinical reads `ADHYA_CHDR_SCHEDULE_FILE` when a schedule is supplied.
+For Compose, mount the policy read-only in the maternal-clinical service and
+point that service's environment variable at the mounted path. The versioned
+fixture in `apps/web/scripts/fixtures/member-3-schedule.json` is only for the
+synthetic check. Without a configured policy, vaccination forecasts and
+schedule-based reminders stay empty. Appointment and recorded follow-up
+reminders remain available.
 
 Growth analysis is an optional advisory component and is not included in the default workspace:
 

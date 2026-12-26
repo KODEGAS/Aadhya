@@ -11,8 +11,6 @@ services:
       CLINICAL_DB_PASSWORD: ${CLINICAL_DB_PASSWORD:?Set CLINICAL_DB_PASSWORD in .env}
       CARE_OPS_DB_PASSWORD: ${CARE_OPS_DB_PASSWORD:?Set CARE_OPS_DB_PASSWORD in .env}
       EVENT_DB_PASSWORD: ${EVENT_DB_PASSWORD:?Set EVENT_DB_PASSWORD in .env}
-      DEMO_CLINICAL_DB_PASSWORD: ${DEMO_CLINICAL_DB_PASSWORD:?Set DEMO_CLINICAL_DB_PASSWORD in .env}
-      DEMO_OPS_DB_PASSWORD: ${DEMO_OPS_DB_PASSWORD:?Set DEMO_OPS_DB_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infra/local/init-app-databases.sql:/docker-entrypoint-initdb.d/10-init-app-databases.sql:ro
@@ -121,7 +119,7 @@ services:
       ADHYA_GATEWAY_KEY: ${ADHYA_GATEWAY_KEY:?Set ADHYA_GATEWAY_KEY in .env}
       ADHYA_BOOTSTRAP_EMAIL: ${ADHYA_BOOTSTRAP_EMAIL:-admin@adhya.local}
       ADHYA_BOOTSTRAP_PASSWORD: ${ADHYA_BOOTSTRAP_PASSWORD:?Set ADHYA_BOOTSTRAP_PASSWORD in .env}
-      ADHYA_API_URL: http://demo-api:8080
+      ADHYA_CLINICAL_URL: http://maternal-clinical:8082
       ADHYA_IAM_KEY_FILE: /var/lib/adhya/iam-signing.jwk
     volumes:
       - iam_signing_key:/var/lib/adhya
@@ -133,46 +131,6 @@ services:
       interval: 10s
       timeout: 3s
       start_period: 30s
-      retries: 12
-    restart: unless-stopped
-    init: true
-    networks:
-      - services
-
-  demo-api:
-    image: ${ADHYA_IMAGE_PREFIX:-ghcr.io/kodegas/aadhya}/demo-api:${ADHYA_IMAGE_TAG:-local}
-    build:
-      context: .
-      dockerfile: apps/demo-api/Dockerfile
-    command: ["--server.address=0.0.0.0"]
-    environment:
-      ADHYA_API_PORT: "8080"
-      ADHYA_GATEWAY_KEY: ${ADHYA_GATEWAY_KEY:?Set ADHYA_GATEWAY_KEY in .env}
-      ADHYA_IAM_URL: http://iam:8081
-      ADHYA_FHIR_URL: http://fhir-server:9090/fhir/r4
-      ADHYA_KAFKA: kafka:19092
-      ADHYA_EVENTS_TOPIC: adhya.workspace.clinical.v1
-      ADHYA_CLINICAL_DB: jdbc:postgresql://postgres:5432/adhya_demo_clinical
-      ADHYA_CLINICAL_DB_USER: adhya_demo_clinical
-      ADHYA_CLINICAL_DB_PASSWORD: ${DEMO_CLINICAL_DB_PASSWORD:?Set DEMO_CLINICAL_DB_PASSWORD in .env}
-      ADHYA_OPS_DB: jdbc:postgresql://postgres:5432/adhya_demo_ops
-      ADHYA_OPS_DB_USER: adhya_demo_ops
-      ADHYA_OPS_DB_PASSWORD: ${DEMO_OPS_DB_PASSWORD:?Set DEMO_OPS_DB_PASSWORD in .env}
-      ADHYA_FIXTURE_FILE: ""
-    depends_on:
-      postgres:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
-      fhir-health:
-        condition: service_healthy
-      iam:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/actuator/health"]
-      interval: 10s
-      timeout: 3s
-      start_period: 45s
       retries: 12
     restart: unless-stopped
     init: true
@@ -194,7 +152,7 @@ services:
       ADHYA_IAM_URL: http://iam:8081
       ADHYA_GATEWAY_KEY: ${ADHYA_GATEWAY_KEY:?Set ADHYA_GATEWAY_KEY in .env}
       ADHYA_KAFKA: kafka:19092
-      ADHYA_EVENTS_TOPIC: adhya.clinical.v1
+      ADHYA_EVENTS_TOPIC: adhya.workspace.clinical.v1
     depends_on:
       postgres:
         condition: service_healthy
@@ -228,10 +186,11 @@ services:
       ADHYA_OPS_DB_PASSWORD: ${CARE_OPS_DB_PASSWORD:?Set CARE_OPS_DB_PASSWORD in .env}
       ADHYA_FHIR_URL: http://fhir-server:9090/fhir/r4
       ADHYA_IAM_URL: http://iam:8081
+      ADHYA_CLINICAL_URL: http://maternal-clinical:8082
       ADHYA_GATEWAY_KEY: ${ADHYA_GATEWAY_KEY:?Set ADHYA_GATEWAY_KEY in .env}
       ADHYA_INTERNAL_SERVICE_KEY: ${ADHYA_INTERNAL_SERVICE_KEY:?Set ADHYA_INTERNAL_SERVICE_KEY in .env}
       ADHYA_KAFKA: kafka:19092
-      ADHYA_EVENTS_TOPIC: adhya.clinical.v1
+      ADHYA_EVENTS_TOPIC: adhya.workspace.clinical.v1
     depends_on:
       postgres:
         condition: service_healthy
@@ -240,6 +199,8 @@ services:
       fhir-health:
         condition: service_healthy
       iam:
+        condition: service_healthy
+      maternal-clinical:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8083/healthz"]
@@ -264,8 +225,8 @@ services:
       ADHYA_EVENT_DB_USER: adhya_events
       ADHYA_EVENT_DB_PASSWORD: ${EVENT_DB_PASSWORD:?Set EVENT_DB_PASSWORD in .env}
       ADHYA_KAFKA: kafka:19092
-      ADHYA_EVENTS_TOPIC: adhya.clinical.v1
-      ADHYA_INCIDENTS_TOPIC: adhya.incidents.v1
+      ADHYA_EVENTS_TOPIC: adhya.workspace.clinical.v1
+      ADHYA_INCIDENTS_TOPIC: adhya.workspace.clinical.v1
     depends_on:
       postgres:
         condition: service_healthy
@@ -291,15 +252,12 @@ services:
       ADHYA_WEB_ORIGIN: http://localhost:${WEB_PORT:-3000}
       ADHYA_GATEWAY_KEY: ${ADHYA_GATEWAY_KEY:?Set ADHYA_GATEWAY_KEY in .env}
       ADHYA_IAM_URL: http://iam:8081
-      ADHYA_API_URL: http://demo-api:8080
       ADHYA_CLINICAL_URL: http://maternal-clinical:8082
       ADHYA_CARE_OPS_URL: http://care-ops:8083
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
     depends_on:
       iam:
-        condition: service_healthy
-      demo-api:
         condition: service_healthy
       maternal-clinical:
         condition: service_healthy

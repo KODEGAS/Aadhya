@@ -22,6 +22,7 @@ import { Trend } from "./charts";
 import { useWorkspace } from "./workspace";
 import { careDate, careToday } from "./care-date";
 import { childReminders, recordedVaccines, recordedVisits } from "./child-records";
+import { ChildEntry } from "./chdr-entry";
 
 function useMotherData() {
   const { data, identity } = useWorkspace();
@@ -47,7 +48,8 @@ function MotherOverview() {
   const child = db.children[0];
   const childName = child?.name;
   const childAlerts = childReminders(db).filter(
-    (item) => item.childId === child?.id && item.recipients.includes("MOTHER"),
+    (item) =>
+      (item.childId === child?.id || item.appointmentId) && item.recipients.includes("MOTHER"),
   );
   const next = upcoming[0];
   const ga = pregnancy ? gestationalAge(pregnancy.lmp, careToday()) : null;
@@ -335,30 +337,26 @@ function Journey() {
 }
 
 function Medicines() {
-  const { meds, identity } = useMotherData();
+  const { meds } = useMotherData();
   const { mutate } = useWorkspace();
   const [busyId, setBusyId] = useState<string>();
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<"all" | "pending" | "collected">("all");
 
   async function collect(item: Medication) {
-    if (!identity.patientId || !item.fhirRequestId || busyId) return;
+    if (!item.fhirPatientId || !item.fhirRequestId || busyId) return;
     setBusyId(item.id);
     setError("");
     try {
       const now = new Date();
       const slotStart = now.toISOString();
       const slotEnd = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
-      if (item.collectionId) {
-        await mutate(`/medication-collections/${item.collectionId}/collect`, "POST");
-      } else {
-        await mutate("/medication-collections", "POST", {
-          fhirPatientId: identity.patientId,
-          medicationRequestFhirId: item.fhirRequestId,
-          slotStart,
-          slotEnd,
-        });
-      }
+      await mutate("/medication-collections", "POST", {
+        fhirPatientId: item.fhirPatientId,
+        medicationRequestFhirId: item.fhirRequestId,
+        slotStart,
+        slotEnd,
+      });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not update collection status.");
     } finally {
@@ -393,21 +391,17 @@ function Medicines() {
               `${date(item.start, "d MMM")} – ${date(item.end)}`,
               <Status
                 key="status"
-                value={item.collected ? "Collected" : "To collect"}
+                value={item.collected ? "Collected" : item.collectionId ? "Booked" : "To collect"}
                 tone={item.collected ? "green" : "amber"}
               />,
-              item.collected || !item.fhirRequestId ? null : (
+              item.collected || item.collectionId || !item.fhirRequestId ? null : (
                 <button
                   className="button secondary"
                   type="button"
                   disabled={busyId !== undefined}
                   onClick={() => void collect(item)}
                 >
-                  {busyId === item.id
-                    ? "Saving…"
-                    : item.collectionId
-                      ? "Collect"
-                      : "Book collection"}
+                  {busyId === item.id ? "Saving…" : "Book collection"}
                 </button>
               ),
             ])}
@@ -425,7 +419,7 @@ function Medicines() {
 const familyLabels = {
   en: {
     title: "Family CHDR",
-    subtitle: "Read-only child health record shared by your midwife.",
+    subtitle: "View the child health record shared by your midwife.",
     empty: "No linked child record",
     age: "Age",
     months: "months",
@@ -436,6 +430,7 @@ const familyLabels = {
     visits: "Home visits",
     nutrition: "Feeding & supplements",
     screening: "Screening & development",
+    submitAssessment: "Submit screening answers",
     date: "Date",
     weight: "Weight",
     height: "Length / height",
@@ -466,7 +461,7 @@ const familyLabels = {
   },
   si: {
     title: "පවුලේ ළමා සෞඛ්‍ය සටහන",
-    subtitle: "පවුල් සෞඛ්‍ය සේවා නිලධාරිනිය බෙදාගත් කියවීමට පමණක් ඇති ළමා සෞඛ්‍ය සටහන.",
+    subtitle: "පවුල් සෞඛ්‍ය සේවා නිලධාරිනිය බෙදාගත් ළමා සෞඛ්‍ය සටහන බලන්න.",
     empty: "සම්බන්ධිත ළමා සටහනක් නැත",
     age: "වයස",
     months: "මාස",
@@ -477,6 +472,7 @@ const familyLabels = {
     visits: "නිවාස සංචාර",
     nutrition: "පෝෂණය සහ අතිරේක",
     screening: "පරීක්ෂණ සහ සංවර්ධනය",
+    submitAssessment: "පරීක්ෂණ පිළිතුරු යවන්න",
     date: "දිනය",
     weight: "බර",
     height: "දිග / උස",
@@ -507,7 +503,7 @@ const familyLabels = {
   },
   ta: {
     title: "குடும்ப குழந்தை சுகாதாரப் பதிவு",
-    subtitle: "மருத்துவச்சி பகிர்ந்துள்ள வாசிப்புக்கு மட்டுமான குழந்தை சுகாதாரப் பதிவு.",
+    subtitle: "மருத்துவச்சி பகிர்ந்துள்ள குழந்தை சுகாதாரப் பதிவைப் பாருங்கள்.",
     empty: "இணைக்கப்பட்ட குழந்தைப் பதிவு இல்லை",
     age: "வயது",
     months: "மாதங்கள்",
@@ -518,6 +514,7 @@ const familyLabels = {
     visits: "வீட்டுப் பார்வைகள்",
     nutrition: "உணவு மற்றும் ஊட்டச்சத்துகள்",
     screening: "பரிசோதனை மற்றும் வளர்ச்சி",
+    submitAssessment: "பரிசோதனை பதில்களைச் சமர்ப்பிக்கவும்",
     date: "திகதி",
     weight: "எடை",
     height: "நீளம் / உயரம்",
@@ -562,7 +559,8 @@ const familyTabs: FamilyTab[] = [
 function Family({ record }: { record?: string | undefined }) {
   const [language, setLanguage] = useState<Language>("en");
   const [section, setSection] = useState<FamilyTab>("growth");
-  const { data } = useWorkspace();
+  const { data, identity } = useWorkspace();
+  const [submittingAssessment, setSubmittingAssessment] = useState(false);
   const db = data.chdr;
   const linked = db.children;
   const child = record ? linked.find((entry) => entry.id === record) : linked[0];
@@ -607,6 +605,7 @@ function Family({ record }: { record?: string | undefined }) {
   );
   const latest = growthData.at(-1);
   const vax = recordedVaccines(child, db);
+  const forecast = db.forecasts?.[child.id];
   const home = recordedVisits(child, db);
   const healthAlerts = childReminders(db).filter(
     (item) => item.childId === child.id && item.recipients.includes("MOTHER"),
@@ -669,16 +668,33 @@ function Family({ record }: { record?: string | undefined }) {
           />
         )}
         {section === "vaccines" && (
-          <Table
-            empty={t.none}
-            header={[t.vaccine, t.date, t.status]}
-            rows={vax.map((item) => [
-              item.def.code,
-              item.def.vaccine,
-              localizedDate(item.given.date),
-              <Status key="v" value={localizedStatus(item.status)} tone={toneFor(item.status)} />,
-            ])}
-          />
+          <>
+            {forecast && forecast.entries.length > 0 && (
+              <Table
+                header={[t.vaccine, t.due, t.status]}
+                rows={forecast.entries.map((item) => [
+                  item.code,
+                  item.label,
+                  item.due ? localizedDate(item.due) : "—",
+                  <Status
+                    key="v"
+                    value={localizedStatus(item.status.replaceAll("_", " "))}
+                    tone={toneFor(item.status)}
+                  />,
+                ])}
+              />
+            )}
+            <Table
+              empty={t.none}
+              header={[t.vaccine, t.date, t.status]}
+              rows={vax.map((item) => [
+                item.def.code,
+                item.def.vaccine,
+                localizedDate(item.given.date),
+                <Status key="v" value={localizedStatus(item.status)} tone={toneFor(item.status)} />,
+              ])}
+            />
+          </>
         )}
         {section === "visits" && (
           <Table
@@ -712,18 +728,29 @@ function Family({ record }: { record?: string | undefined }) {
           />
         )}
         {section === "screening" && (
-          <Table
-            empty={t.none}
-            header={[t.date, t.entry, t.status]}
-            rows={db.assessments
-              .filter((item) => item.childId === child.id)
-              .map((item) => [
-                item.id,
-                localizedDate(item.date),
-                `${item.kind} · ${item.slot} ${t.months}`,
-                <Status key="v" value={localizedStatus(item.status)} tone={toneFor(item.status)} />,
-              ])}
-          />
+          <>
+            {!identity.preview && (
+              <button className="button secondary" onClick={() => setSubmittingAssessment(true)}>
+                {t.submitAssessment}
+              </button>
+            )}
+            <Table
+              empty={t.none}
+              header={[t.date, t.entry, t.status]}
+              rows={db.assessments
+                .filter((item) => item.childId === child.id)
+                .map((item) => [
+                  item.id,
+                  localizedDate(item.date),
+                  `${item.kind} · ${item.slot} ${t.months}`,
+                  <Status
+                    key="v"
+                    value={localizedStatus(item.status)}
+                    tone={toneFor(item.status)}
+                  />,
+                ])}
+            />
+          </>
         )}
         {section === "reminders" && (
           <Table
@@ -742,6 +769,13 @@ function Family({ record }: { record?: string | undefined }) {
           />
         )}
       </Card>
+      {submittingAssessment && (
+        <ChildEntry
+          child={child}
+          section="screening"
+          onClose={() => setSubmittingAssessment(false)}
+        />
+      )}
     </div>
   );
 }

@@ -31,6 +31,7 @@ management:
 adhya:
   fhir-url: ${ADHYA_FHIR_URL:http://127.0.0.1:9090/fhir/r4}
   iam-url: ${ADHYA_IAM_URL:http://127.0.0.1:8081}
+  care-ops-url: ${ADHYA_CARE_OPS_URL:http://127.0.0.1:8083}
   gateway-key: ${ADHYA_GATEWAY_KEY:}
   events-topic: ${ADHYA_EVENTS_TOPIC:adhya.workspace.clinical.v1}
   outbox:

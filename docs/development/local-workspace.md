@@ -7,6 +7,8 @@ The local workspace starts without fixture accounts or patient records. It uses 
 Install Java 21, Maven, and Node.js 22.18 or later. Provision local PostgreSQL databases for IAM, clinical records, and care operations. Give each service a separate database owner. Start WSO2 FHIR R4 with its own database and start a Kafka broker. Use loopback addresses for all local services.
 
 Supply these environment variables to PowerShell from your private local configuration.
+Use dedicated databases for the extracted services. Keep any databases from the
+previous integrated demo available for separate synthetic verification.
 
 | Service | Settings |
 | --- | --- |
@@ -43,7 +45,13 @@ Role selection is available only on the loopback Next.js development server. It 
 
 Run `npm run typecheck:ui` and `npm test` in `apps/web`, and `mvn test` in each Spring Boot service.
 
-The [verification script](../../apps/web/scripts/check-workspace.mjs) exercises the authenticated service path with synthetic records in a disposable workspace. Set `ADHYA_TEST_IAM_URL`, `ADHYA_TEST_API_URL`, `ADHYA_TEST_ADMIN_EMAIL`, `ADHYA_TEST_GATEWAY_KEY_FILE`, and `ADHYA_TEST_ADMIN_PASSWORD_FILE`. Run `node apps/web/scripts/check-workspace.mjs` from the repository root. The script creates test clinics and records and updates its private test password file on first sign-in.
+The [verification script](../../apps/web/scripts/check-extracted-workspace.mjs)
+exercises the gateway and extracted services with synthetic records. From the
+repository root, set `ADHYA_TEST_WEB_URL`, `ADHYA_TEST_ADMIN_EMAIL`, and
+`ADHYA_TEST_ADMIN_PASSWORD_FILE`, then run
+`node apps/web/scripts/check-extracted-workspace.mjs`. Use a disposable
+workspace. The script creates test clinics and records and updates its private
+test password file on first sign-in.
 
 ## Security and clinical boundaries
 

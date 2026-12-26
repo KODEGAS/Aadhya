@@ -152,9 +152,6 @@ jobs:
           - name: iam
             context: .
             file: apps/iam/Dockerfile
-          - name: demo-api
-            context: .
-            file: apps/demo-api/Dockerfile
           - name: maternal-clinical
             context: .
             file: apps/maternal-clinical/Dockerfile

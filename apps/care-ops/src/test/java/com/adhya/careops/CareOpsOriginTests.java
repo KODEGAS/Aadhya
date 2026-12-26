@@ -271,6 +271,33 @@ class CareOpsOriginTests {
         assertThat(count("Appointment")).isEqualTo(1);
     }
 
+    private String bookingId(String key) throws Exception {
+        var result = postAppointment(appointmentBody("Synthetic visit"), key);
+        return json.readTree(result.getResponse().getContentAsString()).required("id").asText();
+    }
+
+    @Test
+    void rescheduleNormalizesOffsetsAndDetectsChangedRetries() throws Exception {
+        String id = bookingId("move-booking");
+        String path = "/api/v1/appointments/" + id + "/reschedule";
+        var change = json.createObjectNode().put("startsAt", "2026-12-21T10:30:00+05:30")
+            .put("endsAt", "2026-12-21T11:00:00+05:30");
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(post(path).header("Idempotency-Key", "move-slot")
+                    .contentType(MediaType.APPLICATION_JSON).content(change.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("BOOKED"));
+        }
+        change.put("endsAt", "2026-12-21T11:30:00+05:30");
+        mvc.perform(post(path).header("Idempotency-Key", "move-slot")
+                .contentType(MediaType.APPLICATION_JSON).content(change.toString()))
+            .andExpect(status().isConflict());
+        var stored = fhir.read("Appointment", "appointment-" + id);
+        assertThat(stored.required("start").asText()).isEqualTo("2026-12-21T05:00:00Z");
+        assertThat(stored.required("end").asText()).isEqualTo("2026-12-21T05:30:00Z");
+        assertThat(count("Provenance")).isEqualTo(2);
+        assertThat(db.queryForObject("SELECT count(*) FROM ops_command", Integer.class)).isOne();
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

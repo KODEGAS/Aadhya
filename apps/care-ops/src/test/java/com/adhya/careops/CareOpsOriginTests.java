@@ -298,6 +298,22 @@ class CareOpsOriginTests {
         assertThat(db.queryForObject("SELECT count(*) FROM ops_command", Integer.class)).isOne();
     }
 
+    @Test
+    void cancelledAndMissedVisitsCannotTriggerAClinicalHandoff() throws Exception {
+        for (String action : java.util.List.of("cancel", "no-show")) {
+            String id = bookingId("booking-" + action);
+            String path = "/api/v1/appointments/" + id + "/";
+            mvc.perform(post(path + action).header("Idempotency-Key", "mark-" + action))
+                .andExpect(status().isOk());
+            mvc.perform(post(path + "complete").header("Idempotency-Key", "late-" + action))
+                .andExpect(status().isConflict());
+            assertThat(fhir.read("Appointment", "appointment-" + id).required("status").asText())
+                .isEqualTo(action.equals("cancel") ? "cancelled" : "noshow");
+        }
+        org.mockito.Mockito.verify(childReminders, org.mockito.Mockito.never()).recordVisit(any(), any());
+        assertThat(db.queryForObject("SELECT count(*) FROM ops_command", Integer.class)).isEqualTo(2);
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

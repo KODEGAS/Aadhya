@@ -367,6 +367,24 @@ class CareOpsOriginTests {
         assertThat(count("MedicationDispense")).isZero();
     }
 
+    @Test
+    void unauthorizedCollectionLeavesTheReservationIntact() throws Exception {
+        var booked = reserve(slot(), "guard-slot").andExpect(status().isCreated()).andReturn();
+        String id = json.readTree(booked.getResponse().getContentAsString()).required("id").asText();
+        for (var actor : java.util.List.of(
+                new CareOpsActorContext.Actor("user-1", "Synthetic", "PATIENT", "Clinic A", "patient-1"),
+                new CareOpsActorContext.Actor("doc-2", "Synthetic", "DOCTOR", "Clinic B", ""))) {
+            when(actors.identity(any())).thenReturn(actor);
+            mvc.perform(post("/api/v1/medication-collections/" + id + "/collect")
+                    .header("Idempotency-Key", "blocked-dispense"))
+                .andExpect(status().isForbidden());
+        }
+        assertThat(db.queryForObject("SELECT status FROM medication_collection WHERE id=?", String.class, id))
+            .isEqualTo("BOOKED");
+        assertThat(count("MedicationDispense")).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM ops_command", Integer.class)).isZero();
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

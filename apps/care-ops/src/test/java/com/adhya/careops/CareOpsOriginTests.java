@@ -40,6 +40,7 @@ class CareOpsOriginTests {
     @BeforeEach
     void clinic() {
         fhir.clear();
+        db.update("DELETE FROM reminder_delivery");
         db.update("DELETE FROM ops_command");
         db.update("DELETE FROM reminder_ack");
         db.update("DELETE FROM appointment_workflow");
@@ -414,6 +415,25 @@ class CareOpsOriginTests {
         }
         assertThat(db.queryForObject("SELECT count(*) FROM reminder_ack", Integer.class)).isZero();
         assertThat(db.queryForObject("SELECT count(*) FROM operations_audit", Integer.class)).isZero();
+    }
+
+    @Test
+    void refreshingRemindersTracksEachViewerOnceAndKeepsAcknowledgements() throws Exception {
+        var first = new CareOpsActorContext.Actor("phm-1", "Synthetic", "MIDWIFE", "Clinic A", "");
+        var second = new CareOpsActorContext.Actor("phm-2", "Synthetic", "MIDWIFE", "Clinic A", "");
+        when(actors.identity(any())).thenReturn(first);
+        String path = "/api/v1/notifications/reminders";
+        mvc.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("$.acks").isEmpty());
+        mvc.perform(post("/api/v1/children/child-1/reminders/acknowledge")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"key\":\"vax-due-child-1-bcg\"}"))
+            .andExpect(status().isNoContent());
+        for (var viewer : java.util.List.of(first, second, second)) {
+            when(actors.identity(any())).thenReturn(viewer);
+            mvc.perform(get(path)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.acks['vax-due-child-1-bcg']").isNotEmpty());
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM reminder_delivery WHERE scope_id='child-1'",
+            Integer.class)).isEqualTo(2);
     }
 
     private MvcResult postAppointment(String body, String key) throws Exception {

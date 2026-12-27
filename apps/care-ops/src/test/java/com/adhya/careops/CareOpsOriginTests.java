@@ -354,6 +354,19 @@ class CareOpsOriginTests {
         assertThat(count("MedicationDispense")).isZero();
     }
 
+    @Test
+    void collectionRetriesCannotMoveTheSlotOrCreateAnotherReservation() throws Exception {
+        var booked = reserve(slot(), "same-slot").andExpect(status().isCreated()).andReturn();
+        String id = json.readTree(booked.getResponse().getContentAsString()).required("id").asText();
+        reserve(slot(), "same-slot").andExpect(status().isCreated())
+            .andExpect(jsonPath("$.id").value(id)).andExpect(jsonPath("$.command_hash").doesNotExist());
+        reserve(slot().put("slotEnd", "2026-12-22T11:30:00Z"), "same-slot").andExpect(status().isConflict());
+        assertThat(db.queryForObject("SELECT count(*) FROM medication_collection", Integer.class)).isOne();
+        assertThat(db.queryForObject("SELECT count(*) FROM operations_audit WHERE action='MEDICATION_COLLECTION_CREATE'",
+            Integer.class)).isOne();
+        assertThat(count("MedicationDispense")).isZero();
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

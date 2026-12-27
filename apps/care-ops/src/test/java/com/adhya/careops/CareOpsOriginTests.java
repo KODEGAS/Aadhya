@@ -331,6 +331,29 @@ class CareOpsOriginTests {
         }
     }
 
+    private ObjectNode slot() {
+        return json.createObjectNode().put("fhirPatientId", "patient-1").put("medicationRequestFhirId", "request-1")
+            .put("slotStart", "2026-12-22T10:00:00Z").put("slotEnd", "2026-12-22T10:30:00Z");
+    }
+
+    private org.springframework.test.web.servlet.ResultActions reserve(ObjectNode slot, String key) throws Exception {
+        return mvc.perform(post("/api/v1/medication-collections").header("Idempotency-Key", key)
+            .contentType(MediaType.APPLICATION_JSON).content(slot.toString()));
+    }
+
+    @Test
+    void missingOrMismatchedPrescriptionsNeverCreateACollection() throws Exception {
+        var other = fhir.read("MedicationRequest", "request-1").put("id", "other-request");
+        other.putObject("subject").put("reference", "Patient/patient-2");
+        fhir.put(other);
+        for (String request : java.util.List.of("missing-request", "other-request")) {
+            reserve(slot().put("medicationRequestFhirId", request), "denied-" + request)
+                .andExpect(status().isUnprocessableEntity());
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM medication_collection", Integer.class)).isZero();
+        assertThat(count("MedicationDispense")).isZero();
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

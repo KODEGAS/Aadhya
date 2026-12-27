@@ -402,6 +402,20 @@ class CareOpsOriginTests {
             Integer.class)).isZero();
     }
 
+    @Test
+    void reminderKeysCannotBeReusedForAnotherChild() throws Exception {
+        when(actors.identity(any())).thenReturn(new CareOpsActorContext.Actor(
+            "phm-1", "Synthetic Midwife", "MIDWIFE", "Clinic A", ""));
+        for (String child : java.util.List.of("child-1", "child-2")) {
+            String key = "child-1".equals(child) ? "unknown" : "vax-due-child-1-bcg";
+            mvc.perform(post("/api/v1/children/" + child + "/reminders/acknowledge")
+                    .contentType(MediaType.APPLICATION_JSON).content(json.createObjectNode().put("key", key).toString()))
+                .andExpect(status().isNotFound());
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM reminder_ack", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM operations_audit", Integer.class)).isZero();
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

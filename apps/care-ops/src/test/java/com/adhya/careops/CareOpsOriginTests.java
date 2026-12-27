@@ -385,6 +385,23 @@ class CareOpsOriginTests {
         assertThat(db.queryForObject("SELECT count(*) FROM ops_command", Integer.class)).isZero();
     }
 
+    @Test
+    void dispenseRechecksTheCurrentPrescriptionSubject() throws Exception {
+        var booked = reserve(slot(), "subject-change").andExpect(status().isCreated()).andReturn();
+        String id = json.readTree(booked.getResponse().getContentAsString()).required("id").asText();
+        var prescription = fhir.read("MedicationRequest", "request-1");
+        prescription.putObject("subject").put("reference", "Patient/patient-2");
+        fhir.put(prescription);
+        mvc.perform(post("/api/v1/medication-collections/" + id + "/collect")
+                .header("Idempotency-Key", "stale-subject"))
+            .andExpect(status().isUnprocessableEntity());
+        assertThat(count("MedicationDispense")).isZero();
+        assertThat(db.queryForObject("SELECT status FROM medication_collection WHERE id=?", String.class, id))
+            .isEqualTo("BOOKED");
+        assertThat(db.queryForObject("SELECT count(*) FROM operations_audit WHERE action='MEDICATION_COLLECTION'",
+            Integer.class)).isZero();
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

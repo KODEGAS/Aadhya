@@ -473,6 +473,21 @@ class CareOpsOriginTests {
         assertThat(db.queryForObject("SELECT count(*) FROM operations_audit", Integer.class)).isZero();
     }
 
+    @Test
+    void auditLogRestrictsReadersAndOmitsTheAppointmentReason() throws Exception {
+        postAppointment(appointmentBody("Synthetic private reason"), "audit-check");
+        String path = "/api/v1/admin/audit-logs";
+        mvc.perform(get(path)).andExpect(status().isForbidden());
+        when(actors.identity(any())).thenReturn(new CareOpsActorContext.Actor(
+            "admin-1", "Synthetic", "ADMIN", "Clinic A", ""));
+        mvc.perform(get(path)).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].actor").value("doc-1"))
+            .andExpect(jsonPath("$[0].action").value("APPOINTMENT_CREATE"))
+            .andExpect(jsonPath("$[0].outcome").value("SUCCESS"))
+            .andExpect(content().string(org.hamcrest.Matchers.not(
+                org.hamcrest.Matchers.containsString("Synthetic private reason"))));
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

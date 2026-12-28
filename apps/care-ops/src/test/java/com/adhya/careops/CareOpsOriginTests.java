@@ -455,6 +455,24 @@ class CareOpsOriginTests {
         assertThat(count("Observation")).isZero();
     }
 
+    @Test
+    void followUpRequiresAnExistingSubjectAndAuthorizedCareTeam() throws Exception {
+        String path = "/api/v1/chdr/tasks";
+        String task = "{\"childFhirId\":\"child-1\"}";
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(task))
+            .andExpect(status().isUnprocessableEntity());
+        fhir.put(fhir.read("Patient", "patient-1").put("id", "child-1"));
+        for (var actor : java.util.List.of(
+                new CareOpsActorContext.Actor("user-1", "Synthetic", "PATIENT", "Clinic A", "child-1"),
+                new CareOpsActorContext.Actor("phm-1", "Synthetic", "MIDWIFE", "Clinic B", ""))) {
+            when(actors.identity(any())).thenReturn(actor);
+            mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(task))
+                .andExpect(status().isForbidden());
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM operational_chdr_task", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM operations_audit", Integer.class)).isZero();
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

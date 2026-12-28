@@ -40,6 +40,7 @@ class CareOpsOriginTests {
     @BeforeEach
     void clinic() {
         fhir.clear();
+        db.update("DELETE FROM operational_chdr_task");
         db.update("DELETE FROM reminder_delivery");
         db.update("DELETE FROM ops_command");
         db.update("DELETE FROM reminder_ack");
@@ -434,6 +435,24 @@ class CareOpsOriginTests {
         }
         assertThat(db.queryForObject("SELECT count(*) FROM reminder_delivery WHERE scope_id='child-1'",
             Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void followUpUsesTheAuthenticatedAuthorAndKeepsTheSourceReference() throws Exception {
+        var child = fhir.read("Patient", "patient-1").put("id", "child-1");
+        fhir.put(child);
+        var task = json.createObjectNode().put("childFhirId", "child-1")
+            .put("sourceFhirResourceId", "Observation/synthetic-1")
+            .put("assignedToUserId", "phm-1").put("createdByUserId", "spoofed");
+        mvc.perform(post("/api/v1/chdr/tasks").contentType(MediaType.APPLICATION_JSON).content(task.toString()))
+            .andExpect(status().isCreated());
+        var saved = db.queryForMap("SELECT * FROM operational_chdr_task");
+        assertThat(saved.get("child_fhir_id")).isEqualTo("child-1");
+        assertThat(saved.get("source_fhir_resource_id")).isEqualTo("Observation/synthetic-1");
+        assertThat(saved.get("created_by_user_id")).isEqualTo("doc-1");
+        assertThat(saved.get("assigned_to_user_id")).isEqualTo("phm-1");
+        assertThat(saved.get("status")).isEqualTo("OPEN");
+        assertThat(count("Observation")).isZero();
     }
 
     private MvcResult postAppointment(String body, String key) throws Exception {

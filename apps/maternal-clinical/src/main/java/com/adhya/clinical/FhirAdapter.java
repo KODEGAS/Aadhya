@@ -11,6 +11,7 @@ class FhirAdapter {
     static final String SYSTEM = "https://example.test/adhya/";
     static final String RECORD = SYSTEM + "record";
     static final String COMMAND_HASH = SYSTEM + "command-hash";
+    static final String IAM_USER = "urn:adhya:iam:user";
     private final FhirStore store;
     private final ObjectMapper mapper;
 
@@ -68,7 +69,8 @@ class FhirAdapter {
             .put("recorded", java.time.OffsetDateTime.now().toString());
         resource.putArray("target").addObject()
             .put("reference", target.path("resourceType").asText() + "/" + target.path("id").asText());
-        resource.putArray("agent").addObject().putObject("who").put("reference", "Practitioner/" + actorId);
+        resource.putArray("agent").addObject().putObject("who").putObject("identifier")
+            .put("system", IAM_USER).put("value", actorId);
         resource.putArray("entity").addObject().put("role", "source").putObject("what")
             .put("reference", "urn:adhya:maternal-clinical:" + commandId);
         resource.putObject("meta").put("source", "urn:adhya:maternal-clinical:" + commandId);
@@ -122,28 +124,105 @@ class FhirAdapter {
         return resource;
     }
 
-    ObjectNode observation(String id, String patientId, String pregnancyId, ObjectNode input) {
+    ObjectNode observationEncounter(String id, String patientId, String pregnancyId) {
+        var resource = mapper.createObjectNode().put("resourceType", "Encounter")
+            .put("id", "encounter-" + id).put("status", "finished");
+        resource.putObject("class").put("system", "http://terminology.hl7.org/CodeSystem/v3-ActCode")
+            .put("code", "AMB");
+        resource.putObject("subject").put("reference", "Patient/mother-" + patientId);
+        resource.putArray("episodeOfCare").addObject()
+            .put("reference", "EpisodeOfCare/pregnancy-" + pregnancyId);
+        return resource;
+    }
+
+    ObjectNode observation(String id, String patientId, String encounterId, String codeText,
+                           String display, java.math.BigDecimal value, String unit,
+                           LocalDate date, boolean abnormal, String actorId) {
         var resource = mapper.createObjectNode().put("resourceType", "Observation")
             .put("id", "observation-" + id).put("status", "final")
-            .put("effectiveDateTime", input.path("date").asText());
+            .put("effectiveDateTime", date.toString());
         resource.putObject("subject").put("reference", "Patient/mother-" + patientId);
-        resource.putObject("focus").put("reference", "EpisodeOfCare/pregnancy-" + pregnancyId);
-        var code = resource.putObject("code").put("text", input.path("type").asText("Clinical observation"));
-        if (input.hasNonNull("loinc") && !input.path("loinc").asText().isBlank())
-            code.putArray("coding").addObject().put("system", "http://loinc.org").put("code", input.path("loinc").asText());
-        resource.put("valueString", input.path("value").asText() + " " + input.path("unit").asText());
+        resource.putObject("encounter").put("reference", "Encounter/" + encounterId);
+        var concept = resource.putObject("code");
+        var coding = concept.putArray("coding").addObject()
+            .put("system", "http://loinc.org").put("code", codeText);
+        if (display != null) {
+            coding.put("display", display);
+            concept.put("text", display);
+        }
+        resource.putObject("valueQuantity").put("value", value).put("unit", unit)
+            .put("system", "http://unitsofmeasure.org").put("code", unit);
+        resource.putArray("performer").addObject().putObject("identifier")
+            .put("system", IAM_USER).put("value", actorId);
+        if (abnormal) {
+            resource.putArray("interpretation").addObject().putArray("coding").addObject()
+                .put("system", "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation")
+                .put("code", "A").put("display", "Abnormal");
+        }
         return resource;
     }
 
     ObjectNode ultrasound(String id, String patientId, String pregnancyId, ObjectNode input) {
+        return ultrasound(id, patientId, pregnancyId, "encounter-" + id, "", input);
+    }
+
+    ObjectNode ultrasound(String id, String patientId, String pregnancyId, String encounterId,
+                          String actorId, ObjectNode input) {
         var resource = mapper.createObjectNode().put("resourceType", "DiagnosticReport")
             .put("id", "ultrasound-" + id).put("status", "final")
-            .put("effectiveDateTime", input.path("date").asText())
-            .put("conclusion", input.path("findings").asText("Synthetic ultrasound report"));
+            .put("effectiveDateTime", input.path("date").asText());
+        if (input.hasNonNull("findings") && !input.path("findings").asText().isBlank())
+            resource.put("conclusion", input.path("findings").asText());
         resource.putObject("subject").put("reference", "Patient/mother-" + patientId);
-        resource.putObject("code").put("text", input.path("type").asText("Ultrasound"));
-        resource.putArray("extension").addObject().put("url", SYSTEM + "pregnancy")
-            .putObject("valueReference").put("reference", "EpisodeOfCare/pregnancy-" + pregnancyId);
+        resource.putObject("encounter").put("reference", "Encounter/" + encounterId);
+        resource.putArray("category").addObject().putArray("coding").addObject()
+            .put("system", "http://terminology.hl7.org/CodeSystem/v2-0074")
+            .put("code", "US").put("display", "Diagnostic Ultrasound");
+        resource.putObject("code").put("text", "Obstetric ultrasound");
+        if (actorId != null && !actorId.isBlank()) {
+            resource.putArray("performer").addObject().putObject("actor").putObject("identifier")
+                .put("system", IAM_USER).put("value", actorId);
+        }
+        var result = resource.putArray("result");
+        for (JsonNode measurement : input.path("measurements").isArray()
+            ? input.path("measurements") : mapper.createArrayNode()) {
+            result.addObject().put("reference", "Observation/"
+                + "ultrasound-" + id + "-" + measurement.path("key").asText());
+        }
+        return resource;
+    }
+
+    ObjectNode ultrasoundEncounter(String id, String patientId, String pregnancyId) {
+        var resource = mapper.createObjectNode().put("resourceType", "Encounter")
+            .put("id", "encounter-" + id).put("status", "finished");
+        resource.putObject("class").put("system", "http://terminology.hl7.org/CodeSystem/v3-ActCode")
+            .put("code", "AMB");
+        resource.putObject("subject").put("reference", "Patient/mother-" + patientId);
+        resource.putArray("episodeOfCare").addObject()
+            .put("reference", "EpisodeOfCare/pregnancy-" + pregnancyId);
+        return resource;
+    }
+
+    ObjectNode ultrasoundMeasurement(String ultrasoundId, String patientId, String encounterId,
+                                     String actorId, String date, String key, String text,
+                                     java.math.BigDecimal quantity, String unit,
+                                     String stringValue) {
+        var resource = mapper.createObjectNode().put("resourceType", "Observation")
+            .put("id", "ultrasound-" + ultrasoundId + "-" + key).put("status", "final")
+            .put("effectiveDateTime", date);
+        resource.putObject("subject").put("reference", "Patient/mother-" + patientId);
+        resource.putObject("encounter").put("reference", "Encounter/" + encounterId);
+        resource.putObject("code").put("text", text);
+        if (quantity != null) {
+            resource.putObject("valueQuantity").put("value", quantity).put("unit", unit)
+                .put("system", "http://unitsofmeasure.org").put("code", unit);
+        } else {
+            resource.put("valueString", stringValue);
+        }
+        if (actorId != null && !actorId.isBlank()) {
+            resource.putArray("performer").addObject().putObject("identifier")
+                .put("system", IAM_USER).put("value", actorId);
+        }
         return resource;
     }
 

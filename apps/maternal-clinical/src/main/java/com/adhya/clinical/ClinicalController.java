@@ -45,8 +45,12 @@ class ClinicalController {
     }
 
     @GetMapping("/pregnancies/{id}/observations")
-    List<Map<String, Object>> observations(@PathVariable String id, HttpServletRequest request) {
-        return service.observations(id, actors.identity(request));
+    List<Map<String, Object>> observations(@PathVariable String id,
+                                           @RequestParam(defaultValue = "0") int page,
+                                           @RequestParam(defaultValue = "20") int size,
+                                           @RequestParam(required = false) String code,
+                                           HttpServletRequest request) {
+        return service.observations(id, actors.identity(request), page, size, code);
     }
 
     @PostMapping("/pregnancies/{id}/observations")
@@ -58,8 +62,11 @@ class ClinicalController {
     }
 
     @GetMapping("/pregnancies/{id}/ultrasounds")
-    List<Map<String, Object>> ultrasounds(@PathVariable String id, HttpServletRequest request) {
-        return service.ultrasounds(id, actors.identity(request));
+    List<Map<String, Object>> ultrasounds(@PathVariable String id,
+                                          @RequestParam(defaultValue = "0") int page,
+                                          @RequestParam(defaultValue = "20") int size,
+                                          HttpServletRequest request) {
+        return service.ultrasounds(id, actors.identity(request), page, size);
     }
 
     @PostMapping("/pregnancies/{id}/ultrasounds")

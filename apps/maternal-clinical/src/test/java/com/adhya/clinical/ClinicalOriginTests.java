@@ -213,6 +213,123 @@ class ClinicalOriginTests {
     }
 
     @Test
+    void createsUltrasoundReportMeasurementsEncounterAndPagedMotherRead() throws Exception {
+        String pregnancyId = createPregnancy("ultrasound-map");
+        String body = "{\"type\":\"anatomy\",\"date\":\"2026-12-01\",\"fhr\":140,"
+            + "\"efw\":3200,\"presentation\":\"cephalic\",\"placenta\":\"anterior\","
+            + "\"afi\":12.5,\"findings\":\"Normal anatomy review.\"}";
+
+        MvcResult created = mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/ultrasounds")
+                .header("Idempotency-Key", "ultrasound-map-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isCreated())
+            .andReturn();
+
+        ObjectNode response = (ObjectNode) json.readTree(created.getResponse().getContentAsString()).path("data");
+        String ultrasoundId = "ultrasound-" + response.path("id").asText();
+        String encounterId = response.path("encounterId").asText();
+        ObjectNode report = fhir.read("DiagnosticReport", ultrasoundId);
+        ObjectNode encounter = fhir.read("Encounter", encounterId);
+
+        assertThat(report.path("status").asText()).isEqualTo("final");
+        assertThat(report.path("category").path(0).path("coding").path(0).path("code").asText()).isEqualTo("US");
+        assertThat(report.path("code").path("text").asText()).isEqualTo("Obstetric ultrasound");
+        assertThat(report.path("conclusion").asText()).isEqualTo("Normal anatomy review.");
+        assertThat(report.path("encounter").path("reference").asText()).isEqualTo("Encounter/" + encounterId);
+        assertThat(report.path("result").size()).isEqualTo(5);
+        assertThat(report.path("extension").isArray()).isTrue();
+        assertThat(encounter.path("status").asText()).isEqualTo("finished");
+        assertThat(encounter.path("class").path("code").asText()).isEqualTo("AMB");
+        assertThat(encounter.path("episodeOfCare").path(0).path("reference").asText())
+            .isEqualTo("EpisodeOfCare/pregnancy-" + pregnancyId);
+
+        ObjectNode fhr = fhir.read("Observation", "ultrasound-" + response.path("id").asText() + "-fhr");
+        assertThat(fhr.path("valueQuantity").path("value").decimalValue()).isEqualByComparingTo("140");
+        assertThat(fhr.path("valueQuantity").path("unit").asText()).isEqualTo("/min");
+        assertThat(fhr.path("encounter").path("reference").asText()).isEqualTo("Encounter/" + encounterId);
+        assertThat(fhr.path("performer").path(0).path("identifier").path("value").asText()).isEqualTo("doc-1");
+
+        ObjectNode presentation = fhir.read("Observation",
+            "ultrasound-" + response.path("id").asText() + "-presentation");
+        assertThat(presentation.path("valueString").asText()).isEqualTo("cephalic");
+        assertThat(presentation.path("extension").isArray()).isTrue();
+
+        mvc.perform(get("/api/v1/pregnancies/" + pregnancyId + "/ultrasounds")
+                .param("page", "0").param("size", "20"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1))
+            .andExpect(jsonPath("$[0].data.findings").value("Normal anatomy review."));
+        mvc.perform(get("/api/v1/pregnancies/" + pregnancyId + "/ultrasounds")
+                .param("page", "0").param("size", "51"))
+            .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void rejectsUltrasoundFhrPresentationAndFutureDateBeforeFhirWrite() throws Exception {
+        String pregnancyId = createPregnancy("ultrasound-validation");
+        int before = fhir.size();
+        String[] bodies = {
+            "{\"type\":\"growth\",\"date\":\"2026-12-01\",\"fhr\":300}",
+            "{\"type\":\"anatomy\",\"date\":\"2026-12-01\",\"presentation\":\"sideways\"}",
+            "{\"type\":\"dating\",\"date\":\"2099-01-01\",\"findings\":\"Synthetic finding\"}"
+        };
+        String[] keys = {"ultrasound-bad-fhr", "ultrasound-bad-presentation", "ultrasound-future"};
+        for (int i = 0; i < bodies.length; i++) {
+            mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/ultrasounds")
+                    .header("Idempotency-Key", keys[i])
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(bodies[i]))
+                .andExpect(status().isBadRequest());
+        }
+        assertThat(fhir.size()).isEqualTo(before);
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index WHERE kind='ultrasound'", Integer.class))
+            .isZero();
+    }
+
+    @Test
+    void wrongClinicCannotCreateUltrasoundAndMotherCanReadOwn() throws Exception {
+        String pregnancyId = createPregnancy("ultrasound-auth");
+        int before = fhir.size();
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "doc-2", "Dr Other", "DOCTOR", "Clinic B", ""));
+        mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/ultrasounds")
+                .header("Idempotency-Key", "ultrasound-wrong-clinic")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"type\":\"growth\",\"date\":\"2026-12-01\",\"efw\":3000}"))
+            .andExpect(status().isForbidden());
+        assertThat(fhir.size()).isEqualTo(before);
+
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "doc-1", "Dr Synthetic", "DOCTOR", "Clinic A", ""));
+        postUltrasound(pregnancyId,
+            "{\"type\":\"growth\",\"date\":\"2026-12-01\",\"efw\":3000}",
+            "ultrasound-auth-create");
+        String motherId = db.queryForObject(
+            "SELECT mother_id FROM clinical_index WHERE kind='pregnancy' AND id=?", String.class, pregnancyId);
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "mother-user", "Synthetic Mother", "PATIENT", "Clinic A", motherId));
+        mvc.perform(get("/api/v1/pregnancies/" + pregnancyId + "/ultrasounds"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test
+    void duplicateUltrasoundKeyReplaysWithoutAdditionalFhirResources() throws Exception {
+        String pregnancyId = createPregnancy("ultrasound-duplicate");
+        String body = "{\"type\":\"dating\",\"date\":\"2026-12-01\",\"findings\":\"Synthetic finding\"}";
+        MvcResult first = postUltrasound(pregnancyId, body, "ultrasound-duplicate-key");
+        int afterFirst = fhir.size();
+        MvcResult repeated = postUltrasound(pregnancyId, body, "ultrasound-duplicate-key");
+
+        assertThat(json.readTree(repeated.getResponse().getContentAsString()).path("id").asText())
+            .isEqualTo(json.readTree(first.getResponse().getContentAsString()).path("id").asText());
+        assertThat(fhir.size()).isEqualTo(afterFirst);
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index WHERE kind='ultrasound'", Integer.class))
+            .isEqualTo(1);
+    }
+
+    @Test
     void differentBodyForTheSameKeyConflicts() throws Exception {
         postMother("{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-2\"}", "mother-key-2");
         mvc.perform(post("/api/v1/patients/mothers")
@@ -413,6 +530,15 @@ class ClinicalOriginTests {
 
     private MvcResult postObservation(String pregnancyId, String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/observations")
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isCreated())
+            .andReturn();
+    }
+
+    private MvcResult postUltrasound(String pregnancyId, String body, String key) throws Exception {
+        return mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/ultrasounds")
                 .header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body))

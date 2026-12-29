@@ -62,8 +62,11 @@ class ClinicalController {
     }
 
     @GetMapping("/pregnancies/{id}/ultrasounds")
-    List<Map<String, Object>> ultrasounds(@PathVariable String id, HttpServletRequest request) {
-        return service.ultrasounds(id, actors.identity(request));
+    List<Map<String, Object>> ultrasounds(@PathVariable String id,
+                                          @RequestParam(defaultValue = "0") int page,
+                                          @RequestParam(defaultValue = "20") int size,
+                                          HttpServletRequest request) {
+        return service.ultrasounds(id, actors.identity(request), page, size);
     }
 
     @PostMapping("/pregnancies/{id}/ultrasounds")

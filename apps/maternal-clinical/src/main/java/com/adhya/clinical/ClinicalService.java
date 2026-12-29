@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -14,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.ArrayList;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -21,6 +23,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class ClinicalService {
+    private static final Set<String> OBSERVATION_UNITS = Set.of(
+        "mm[Hg]", "Cel", "kg", "g", "cm", "[degF]", "/min", "%", "g/dL", "mg/dL", "mmol/L");
+    private static final String LOINC_PATTERN = "\\d{1,7}-\\d";
     private final JdbcTemplate db;
     private final FhirAdapter fhir;
     private final ObjectMapper json;
@@ -129,31 +134,66 @@ class ClinicalService {
 
     @Transactional
     Map<String, Object> createObservation(String pregnancyId, ObjectNode input, String requestId, ClinicalActorContext.Actor actor) {
-        requireProvider(actor);
         requireRequestId(requestId);
         Index pregnancy = requireIndex("pregnancy", pregnancyId);
-        authorize(actor, pregnancy.motherId(), pregnancy.clinic());
-        required(input, "date"); required(input, "type"); required(input, "value");
+        if (!actor.provider() || pregnancy.clinic() == null || !pregnancy.clinic().equals(actor.clinic()))
+            throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN, "Clinical record access is not authorized.");
+
+        String code = observationText(input, "code", "loinc", true);
+        if (!code.matches(LOINC_PATTERN)) throw ApiProblem.bad("code must be a valid LOINC code.");
+        String display = observationText(input, "display", "type", false);
+        String unit = requiredText(input, "unit");
+        if (!OBSERVATION_UNITS.contains(unit)) throw ApiProblem.bad("unit must be an allowed UCUM unit.");
+        BigDecimal value = observationValue(input);
+        LocalDate date = clinicalDate(requiredText(input, "date"));
+        if (date.isAfter(LocalDate.now())) throw ApiProblem.bad("Observation date cannot be in the future.");
+        if (input.hasNonNull("abnormal") && !input.path("abnormal").isBoolean())
+            throw ApiProblem.bad("abnormal must be a boolean.");
+        boolean abnormal = input.path("abnormal").asBoolean(false);
+
         String id = idFor("observation", requestId);
-        ObjectNode record = input.deepCopy().put("id", id).put("pregnancyId", pregnancyId).put("recordedBy", actor.name());
+        String encounterId = "encounter-" + id;
+        ObjectNode record = input.deepCopy().put("id", id).put("pregnancyId", pregnancyId)
+            .put("recordedBy", actor.name()).put("encounterId", encounterId)
+            .put("code", code).put("loinc", code).put("unit", unit).put("date", date.toString());
+        if (display != null) record.put("display", display).put("type", display);
         String hash = hash(input.toString());
         Map<String, Object> prior = replay(requestId, hash);
         if (prior != null) return prior;
         String fhirId = "observation-" + id;
+        guard("Encounter", encounterId, hash);
         guard("Observation", fhirId, hash);
-        ObjectNode resource = fhir.observation(id, pregnancy.motherId(), pregnancyId, record);
+        ObjectNode encounter = fhir.observationEncounter(id, pregnancy.motherId(), pregnancyId);
+        ObjectNode resource = fhir.observation(id, pregnancy.motherId(), encounterId, code, display,
+            value, unit, date, abnormal, actor.id());
         fhir.attachRecord(resource, record);
-        fhir.commit(requestId, actor.id(), pregnancy.clinic(), hash, resource);
+        fhir.commit(requestId, actor.id(), pregnancy.clinic(), hash, encounter, resource);
         remember("observation", id, pregnancy.motherId(), pregnancy.clinic(), pregnancyId, null, "Observation", fhirId,
             "mother-" + pregnancy.motherId(), requestId, hash, actor, "clinical.observation.recorded.v1", record);
         return response("observation", id, record, "Observation/" + fhirId);
     }
 
     @Transactional(readOnly = true)
-    List<Map<String, Object>> observations(String pregnancyId, ClinicalActorContext.Actor actor) {
+    List<Map<String, Object>> observations(String pregnancyId, ClinicalActorContext.Actor actor,
+                                           int page, int size, String code) {
         Index pregnancy = requireIndex("pregnancy", pregnancyId);
         authorize(actor, pregnancy.motherId(), pregnancy.clinic());
-        return list("observation", pregnancyId).stream().map(this::readRecord).toList();
+        if (page < 0 || size < 1 || size > 50) throw ApiProblem.bad("page must be non-negative and size must be between 1 and 50.");
+        String codeFilter = code == null || code.isBlank() ? null : code.strip();
+        if (codeFilter != null && !codeFilter.matches(LOINC_PATTERN))
+            throw ApiProblem.bad("code must be a valid LOINC code.");
+
+        List<Map<String, Object>> matches = new ArrayList<>();
+        for (Index row : list("observation", pregnancyId)) {
+            ObjectNode resource = fhir.find(row.fhirType(), row.fhirId());
+            ObjectNode data = fhir.recordOf(resource);
+            if (data == null) throw ApiProblem.unavailable("FHIR has not confirmed the clinical record.");
+            if (codeFilter == null || hasLoincCode(resource, codeFilter))
+                matches.add(response(row.kind(), row.id(), data, row.fhirType() + "/" + row.fhirId()));
+        }
+        long offset = (long) page * size;
+        if (offset >= matches.size()) return List.of();
+        return matches.stream().skip(offset).limit(size).toList();
     }
 
     @Transactional
@@ -414,8 +454,16 @@ class ClinicalService {
     }
 
     private List<Index> list(String kind, String linkId) {
-        return rows("SELECT kind,id,mother_id,clinic,link_id,fhir_resource_type,fhir_resource_id,subject_fhir_id FROM clinical_index WHERE kind=? AND link_id=?",
+        return rows("SELECT kind,id,mother_id,clinic,link_id,fhir_resource_type,fhir_resource_id,subject_fhir_id FROM clinical_index WHERE kind=? AND link_id=? ORDER BY id",
             kind, linkId);
+    }
+
+    private static boolean hasLoincCode(ObjectNode resource, String requested) {
+        for (JsonNode coding : resource.path("code").path("coding")) {
+            if ("http://loinc.org".equals(coding.path("system").asText())
+                && requested.equals(coding.path("code").asText())) return true;
+        }
+        return false;
     }
 
     private List<Index> rows(String sql, Object... args) {
@@ -514,6 +562,31 @@ class ClinicalService {
         String value = input.path(field).asText().strip();
         if (value.isBlank()) throw ApiProblem.bad(field + " is required.");
         return value;
+    }
+
+    private static String observationText(ObjectNode input, String field, String legacyField, boolean required) {
+        String value = optionalText(input, field);
+        if (value == null) value = optionalText(input, legacyField);
+        if (required && value == null) throw ApiProblem.bad(field + " is required.");
+        return value;
+    }
+
+    private static String optionalText(ObjectNode input, String field) {
+        if (!input.hasNonNull(field)) return null;
+        if (!input.path(field).isTextual()) throw ApiProblem.bad(field + " must be text.");
+        String value = input.path(field).asText().strip();
+        return value.isBlank() ? null : value;
+    }
+
+    private static BigDecimal observationValue(ObjectNode input) {
+        if (!input.hasNonNull("value")) throw ApiProblem.bad("value is required.");
+        JsonNode node = input.path("value");
+        if (!node.isNumber() && !node.isTextual()) throw ApiProblem.bad("value must be a number.");
+        try {
+            return new BigDecimal(node.asText().strip());
+        } catch (NumberFormatException ex) {
+            throw ApiProblem.bad("value must be a number.");
+        }
     }
 
     private static int requiredNonNegativeInteger(ObjectNode input, String field) {

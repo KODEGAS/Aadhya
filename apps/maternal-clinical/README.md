@@ -46,6 +46,15 @@ The maternal clinical service calls WSO2 FHIR Server as the canonical FHIR R4 st
 - The signed-in IAM user is recorded as a Reference identifier, not as a FHIR Patient or Practitioner ID. The event outbox carries record identifiers and clinic metadata, not the clinical reading.
 - `GET /api/v1/pregnancies/{id}/observations` preserves the existing JSON array response. It accepts `page` (default `0`), `size` (default `20`, maximum `50`), and optional LOINC `code`. The service reads each returned clinical record from FHIR; PostgreSQL keeps only identifiers and lookup metadata. Mothers may read their own records, and providers/midwives may read records for their clinic.
 
+### Pregnancy ultrasounds
+
+- `POST /api/v1/pregnancies/{id}/ultrasounds` accepts `type` (`dating`, `anatomy`, `growth`, `doppler`, or `other`) and a required ISO `date` that cannot be in the future.
+- Fetal heart rate `fhr` is an optional measurement from 50-250 bpm, estimated fetal weight `efw` is optional and from 50-6000 grams, and amniotic fluid index `afi` is optional and from 0-40 cm. `presentation` accepts `cephalic`, `breech`, `transverse`, or `oblique`; `placenta` accepts `anterior`, `posterior`, `fundal`, `lateral`, `low-lying`, or `previa`. `findings` is optional text limited to 2000 characters.
+- At least one findings or measurement field is required. Clinical providers may create a report only for a pregnancy in their clinic.
+- FHIR mapping uses one final `DiagnosticReport` with category diagnostic service section `US`, obstetric ultrasound text, optional conclusion, and references to measurement Observations. FHR, EFW, and AFI use UCUM quantities (`/min`, `g`, and `cm`); presentation and placenta use `valueString`. No uncertain LOINC coding is invented; measurement names are represented as text until verified codes are approved.
+- A finished ambulatory Encounter links the report and all measurement Observations to `EpisodeOfCare/pregnancy-{id}`. The signed-in IAM user is represented by an identifier in Reference performer fields, not as a FHIR Patient or Practitioner ID.
+- `GET /api/v1/pregnancies/{id}/ultrasounds` supports `page` (default `0`) and `size` (default `20`, maximum `50`) and preserves the existing JSON array shape. Mothers may read their own pregnancy reports; right-clinic providers and midwives may also read them. Wrong-clinic access returns 403.
+
 - **Runtime:** Java 21, Spring Boot 3.
 - **FHIR client:** HAPI FHIR R4 client calling the private WSO2 FHIR Server endpoint. HAPI is a client library here, not a server.
 - **Ownership:** FHIR owns Patient demographics and clinical facts. The service database may own OPD sequence/idempotency metadata and an event outbox, but not a second editable patient record.

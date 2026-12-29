@@ -11,6 +11,7 @@ class FhirAdapter {
     static final String SYSTEM = "https://example.test/adhya/";
     static final String RECORD = SYSTEM + "record";
     static final String COMMAND_HASH = SYSTEM + "command-hash";
+    static final String IAM_USER = "urn:adhya:iam:user";
     private final FhirStore store;
     private final ObjectMapper mapper;
 
@@ -68,7 +69,8 @@ class FhirAdapter {
             .put("recorded", java.time.OffsetDateTime.now().toString());
         resource.putArray("target").addObject()
             .put("reference", target.path("resourceType").asText() + "/" + target.path("id").asText());
-        resource.putArray("agent").addObject().putObject("who").put("reference", "Practitioner/" + actorId);
+        resource.putArray("agent").addObject().putObject("who").putObject("identifier")
+            .put("system", IAM_USER).put("value", actorId);
         resource.putArray("entity").addObject().put("role", "source").putObject("what")
             .put("reference", "urn:adhya:maternal-clinical:" + commandId);
         resource.putObject("meta").put("source", "urn:adhya:maternal-clinical:" + commandId);
@@ -122,16 +124,41 @@ class FhirAdapter {
         return resource;
     }
 
-    ObjectNode observation(String id, String patientId, String pregnancyId, ObjectNode input) {
+    ObjectNode observationEncounter(String id, String patientId, String pregnancyId) {
+        var resource = mapper.createObjectNode().put("resourceType", "Encounter")
+            .put("id", "encounter-" + id).put("status", "finished");
+        resource.putObject("class").put("system", "http://terminology.hl7.org/CodeSystem/v3-ActCode")
+            .put("code", "AMB");
+        resource.putObject("subject").put("reference", "Patient/mother-" + patientId);
+        resource.putArray("episodeOfCare").addObject()
+            .put("reference", "EpisodeOfCare/pregnancy-" + pregnancyId);
+        return resource;
+    }
+
+    ObjectNode observation(String id, String patientId, String encounterId, String codeText,
+                           String display, java.math.BigDecimal value, String unit,
+                           LocalDate date, boolean abnormal, String actorId) {
         var resource = mapper.createObjectNode().put("resourceType", "Observation")
             .put("id", "observation-" + id).put("status", "final")
-            .put("effectiveDateTime", input.path("date").asText());
+            .put("effectiveDateTime", date.toString());
         resource.putObject("subject").put("reference", "Patient/mother-" + patientId);
-        resource.putObject("focus").put("reference", "EpisodeOfCare/pregnancy-" + pregnancyId);
-        var code = resource.putObject("code").put("text", input.path("type").asText("Clinical observation"));
-        if (input.hasNonNull("loinc") && !input.path("loinc").asText().isBlank())
-            code.putArray("coding").addObject().put("system", "http://loinc.org").put("code", input.path("loinc").asText());
-        resource.put("valueString", input.path("value").asText() + " " + input.path("unit").asText());
+        resource.putObject("encounter").put("reference", "Encounter/" + encounterId);
+        var concept = resource.putObject("code");
+        var coding = concept.putArray("coding").addObject()
+            .put("system", "http://loinc.org").put("code", codeText);
+        if (display != null) {
+            coding.put("display", display);
+            concept.put("text", display);
+        }
+        resource.putObject("valueQuantity").put("value", value).put("unit", unit)
+            .put("system", "http://unitsofmeasure.org").put("code", unit);
+        resource.putArray("performer").addObject().putObject("identifier")
+            .put("system", IAM_USER).put("value", actorId);
+        if (abnormal) {
+            resource.putArray("interpretation").addObject().putArray("coding").addObject()
+                .put("system", "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation")
+                .put("code", "A").put("display", "Abnormal");
+        }
         return resource;
     }
 

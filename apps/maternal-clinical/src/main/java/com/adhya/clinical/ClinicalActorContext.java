@@ -61,7 +61,7 @@ class ClinicalActorContext {
     }
 
     record Actor(String id, String name, String role, String clinic, String patientId) {
-        boolean provider() { return Set.of("DOCTOR", "NURSE").contains(role); }
+        boolean provider() { return role != null && Set.of("DOCTOR", "NURSE").contains(role); }
         boolean midwife() { return "MIDWIFE".equals(role); }
         boolean mother() { return "PATIENT".equals(role); }
         boolean admin() { return "ADMIN".equals(role); }

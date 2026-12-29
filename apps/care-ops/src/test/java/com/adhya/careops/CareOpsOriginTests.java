@@ -513,6 +513,24 @@ class CareOpsOriginTests {
             Integer.class)).isOne();
     }
 
+    @Test
+    void alertAcknowledgementsKeepTheFirstResponderAndAuditBothActions() throws Exception {
+        db.update("INSERT INTO operational_patient(patient_id,clinic,name) VALUES(?,?,?)",
+            "patient-1", "Clinic A", "Synthetic");
+        db.update("INSERT INTO operational_alert(id,patient_id,severity,title,detail,source_event_id,occurred_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+            "review-1", "patient-1", "INFO", "Synthetic review", "Synthetic detail", UUID.randomUUID());
+        String path = "/api/v1/alerts/review-1/acknowledge";
+        mvc.perform(post(path)).andExpect(status().isNoContent());
+        when(actors.identity(any())).thenReturn(new CareOpsActorContext.Actor(
+            "phm-1", "Synthetic", "MIDWIFE", "Clinic A", ""));
+        mvc.perform(post(path)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/v1/alerts")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].acknowledged").value(true))
+            .andExpect(jsonPath("$[0].acknowledgedBy").value("doc-1"));
+        assertThat(db.queryForList("SELECT actor_id FROM operations_audit WHERE resource='Alert/review-1'", String.class))
+            .containsExactlyInAnyOrder("doc-1", "phm-1");
+    }
+
     private MvcResult postAppointment(String body, String key) throws Exception {
         return mvc.perform(post("/api/v1/appointments")
                 .header("Idempotency-Key", key)

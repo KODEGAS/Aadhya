@@ -64,9 +64,152 @@ class ClinicalOriginTests {
         assertThat(patient.path("meta").path("source").asText()).isEqualTo("urn:adhya:maternal-clinical:mother-key-1");
         ObjectNode provenance = fhir.read("Provenance", "provenance-mother-" + id);
         assertThat(provenance.path("target").path(0).path("reference").asText()).isEqualTo("Patient/mother-" + id);
-        assertThat(provenance.path("agent").path(0).path("who").path("reference").asText()).isEqualTo("Practitioner/doc-1");
+        assertThat(provenance.path("agent").path(0).path("who").path("identifier").path("system").asText())
+            .isEqualTo(FhirAdapter.IAM_USER);
+        assertThat(provenance.path("agent").path(0).path("who").path("identifier").path("value").asText())
+            .isEqualTo("doc-1");
         assertThat(provenance.path("entity").path(0).path("what").path("reference").asText())
             .isEqualTo("urn:adhya:maternal-clinical:mother-key-1");
+    }
+
+    @Test
+    void createsFhirObservationAndAmbulatoryEncounterAndReturnsLegacyAliases() throws Exception {
+        String pregnancyId = createPregnancy("observation-map");
+        String request = "{\"loinc\":\"8480-6\",\"type\":\"Systolic blood pressure\","
+            + "\"value\":\"120\",\"unit\":\"mm[Hg]\",\"date\":\"2026-12-01\",\"abnormal\":true}";
+
+        MvcResult created = postObservation(pregnancyId, request, "observation-map-key");
+        ObjectNode response = (ObjectNode) json.readTree(created.getResponse().getContentAsString()).path("data");
+        String observationId = "observation-" + response.path("id").asText();
+        String encounterId = response.path("encounterId").asText();
+        String responsePregnancyId = response.path("pregnancyId").asText();
+        ObjectNode observation = fhir.read("Observation", observationId);
+        ObjectNode encounter = fhir.read("Encounter", encounterId);
+        ObjectNode episode = fhir.read("EpisodeOfCare", "pregnancy-" + responsePregnancyId);
+
+        assertThat(response.path("code").asText()).isEqualTo("8480-6");
+        assertThat(response.path("loinc").asText()).isEqualTo("8480-6");
+        assertThat(response.path("type").asText()).isEqualTo("Systolic blood pressure");
+        assertThat(observation.path("valueQuantity").path("value").decimalValue())
+            .isEqualByComparingTo("120");
+        assertThat(observation.path("valueQuantity").path("unit").asText()).isEqualTo("mm[Hg]");
+        assertThat(observation.path("valueQuantity").path("system").asText())
+            .isEqualTo("http://unitsofmeasure.org");
+        assertThat(observation.path("valueQuantity").path("code").asText()).isEqualTo("mm[Hg]");
+        assertThat(observation.has("valueString")).isFalse();
+        assertThat(observation.path("code").path("coding").path(0).path("system").asText())
+            .isEqualTo("http://loinc.org");
+        assertThat(observation.path("code").path("coding").path(0).path("code").asText()).isEqualTo("8480-6");
+        assertThat(observation.path("encounter").path("reference").asText()).isEqualTo("Encounter/" + encounterId);
+        assertThat(observation.path("subject").path("reference").asText())
+            .isEqualTo(episode.path("patient").path("reference").asText());
+        assertThat(observation.path("performer").path(0).path("identifier").path("system").asText())
+            .isEqualTo(FhirAdapter.IAM_USER);
+        assertThat(observation.path("performer").path(0).path("identifier").path("value").asText())
+            .isEqualTo("doc-1");
+        assertThat(observation.path("performer").path(0).has("reference")).isFalse();
+        assertThat(observation.path("interpretation").path(0).path("coding").path(0).path("code").asText())
+            .isEqualTo("A");
+        assertThat(encounter.path("status").asText()).isEqualTo("finished");
+        assertThat(encounter.path("class").path("code").asText()).isEqualTo("AMB");
+        assertThat(encounter.path("episodeOfCare").path(0).path("reference").asText())
+            .isEqualTo("EpisodeOfCare/pregnancy-" + pregnancyId);
+
+        String event = db.queryForObject("SELECT payload FROM clinical_outbox WHERE event_type='clinical.observation.recorded.v1'",
+            String.class);
+        ObjectNode eventData = (ObjectNode) json.readTree(event);
+        assertThat(eventData.toString()).doesNotContain("8480-6");
+        assertThat(eventData.has("value")).isFalse();
+        assertThat(eventData.path("payload").has("value")).isFalse();
+        assertThat(eventData.path("payload").has("code")).isFalse();
+    }
+
+    @Test
+    void acceptsNewObservationFieldsAndPaginatesFilteredFhirReads() throws Exception {
+        String pregnancyId = createPregnancy("observation-page");
+        postObservation(pregnancyId, "{\"code\":\"8480-6\",\"display\":\"Systolic pressure\","
+            + "\"value\":120,\"unit\":\"mm[Hg]\",\"date\":\"2026-12-01\"}", "observation-page-a");
+        postObservation(pregnancyId, "{\"code\":\"8462-4\",\"display\":\"Diastolic pressure\","
+            + "\"value\":80,\"unit\":\"mm[Hg]\",\"date\":\"2026-12-02\"}", "observation-page-b");
+
+        mvc.perform(get("/api/v1/pregnancies/" + pregnancyId + "/observations")
+                .param("page", "0").param("size", "1").param("code", "8480-6"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].data.code").value("8480-6"))
+            .andExpect(jsonPath("$[0].data.type").value("Systolic pressure"));
+        mvc.perform(get("/api/v1/pregnancies/" + pregnancyId + "/observations")
+                .param("page", "0").param("size", "1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/api/v1/pregnancies/" + pregnancyId + "/observations")
+                .param("page", "1").param("size", "1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/api/v1/pregnancies/" + pregnancyId + "/observations")
+                .param("page", "0").param("size", "51"))
+            .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void rejectsBadLoincUnitAndFutureObservationDateBeforeFhirWrite() throws Exception {
+        String pregnancyId = createPregnancy("observation-validation");
+        int before = fhir.size();
+        String[] bodies = {
+            "{\"code\":\"not-loinc\",\"value\":1,\"unit\":\"kg\",\"date\":\"2026-12-01\"}",
+            "{\"code\":\"8480-6\",\"value\":1,\"unit\":\"bogus\",\"date\":\"2026-12-01\"}",
+            "{\"code\":\"8480-6\",\"value\":\"not-a-number\",\"unit\":\"kg\",\"date\":\"2026-12-01\"}",
+            "{\"code\":\"8480-6\",\"value\":1,\"unit\":\"kg\",\"date\":\"2099-01-01\"}"
+        };
+        String[] keys = {"observation-bad-code", "observation-bad-unit",
+            "observation-bad-value", "observation-future-date"};
+        for (int i = 0; i < bodies.length; i++) {
+            mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/observations")
+                    .header("Idempotency-Key", keys[i])
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(bodies[i]))
+                .andExpect(status().isBadRequest());
+        }
+        assertThat(fhir.size()).isEqualTo(before);
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index WHERE kind='observation'", Integer.class))
+            .isZero();
+    }
+
+    @Test
+    void wrongClinicCannotCreateObservation() throws Exception {
+        String pregnancyId = createPregnancy("observation-wrong-clinic");
+        int before = fhir.size();
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "doc-2", "Dr Other", "DOCTOR", "Clinic B", ""));
+
+        mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/observations")
+                .header("Idempotency-Key", "observation-wrong-clinic-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"code\":\"8480-6\",\"value\":120,\"unit\":\"mm[Hg]\",\"date\":\"2026-12-01\"}"))
+            .andExpect(status().isForbidden());
+        assertThat(fhir.size()).isEqualTo(before);
+    }
+
+    @Test
+    void motherCanReadOwnObservationsAndDuplicateKeyDoesNotWriteAgain() throws Exception {
+        String pregnancyId = createPregnancy("observation-mother-read");
+        String body = "{\"code\":\"8480-6\",\"value\":120,\"unit\":\"mm[Hg]\",\"date\":\"2026-12-01\"}";
+        MvcResult first = postObservation(pregnancyId, body, "observation-duplicate-key");
+        int afterFirst = fhir.size();
+        MvcResult repeated = postObservation(pregnancyId, body, "observation-duplicate-key");
+        assertThat(json.readTree(repeated.getResponse().getContentAsString()).path("id").asText())
+            .isEqualTo(json.readTree(first.getResponse().getContentAsString()).path("id").asText());
+        assertThat(fhir.size()).isEqualTo(afterFirst);
+        assertThat(db.queryForObject("SELECT count(*) FROM clinical_index WHERE kind='observation'", Integer.class))
+            .isEqualTo(1);
+
+        String motherId = db.queryForObject(
+            "SELECT mother_id FROM clinical_index WHERE kind='pregnancy' AND id=?", String.class, pregnancyId);
+        when(actors.identity(any())).thenReturn(new ClinicalActorContext.Actor(
+            "mother-user", "Synthetic Mother", "PATIENT", "Clinic A", motherId));
+        mvc.perform(get("/api/v1/pregnancies/" + pregnancyId + "/observations"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1))
+            .andExpect(jsonPath("$[0].data.code").value("8480-6"));
     }
 
     @Test
@@ -252,6 +395,28 @@ class ClinicalOriginTests {
                 .content(body))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.data.opd").exists())
+            .andReturn();
+    }
+
+    private String createPregnancy(String prefix) throws Exception {
+        String motherId = json.readTree(postMother(
+            "{\"name\":\"Synthetic Mother\",\"dob\":\"1990-01-01\",\"opd\":\"OPD-" + prefix + "\"}",
+            prefix + "-mother").getResponse().getContentAsString()).path("id").asText();
+        MvcResult created = mvc.perform(post("/api/v1/patients/mothers/" + motherId + "/pregnancies")
+                .header("Idempotency-Key", prefix + "-pregnancy")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"lmp\":\"2026-01-01\",\"gravida\":1,\"para\":0}"))
+            .andExpect(status().isCreated())
+            .andReturn();
+        return json.readTree(created.getResponse().getContentAsString()).path("id").asText();
+    }
+
+    private MvcResult postObservation(String pregnancyId, String body, String key) throws Exception {
+        return mvc.perform(post("/api/v1/pregnancies/" + pregnancyId + "/observations")
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isCreated())
             .andReturn();
     }
 }

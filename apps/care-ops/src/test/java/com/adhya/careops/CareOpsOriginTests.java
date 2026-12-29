@@ -40,6 +40,7 @@ class CareOpsOriginTests {
     @BeforeEach
     void clinic() {
         fhir.clear();
+        db.update("DELETE FROM processed_event");
         db.update("DELETE FROM operational_chdr_task");
         db.update("DELETE FROM reminder_delivery");
         db.update("DELETE FROM ops_command");
@@ -486,6 +487,30 @@ class CareOpsOriginTests {
             .andExpect(jsonPath("$[0].outcome").value("SUCCESS"))
             .andExpect(content().string(org.hamcrest.Matchers.not(
                 org.hamcrest.Matchers.containsString("Synthetic private reason"))));
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${adhya.internal-service-key}")
+    String testServiceKey;
+
+    @Test
+    void eventRedeliveryCreatesOneAlertAndOnlyAfterServiceAuthorization() throws Exception {
+        String event = """
+            {"eventId":"00000000-0000-4000-8000-000000000072","eventType":"clinical.observation.recorded.v1",
+             "fhirPatientId":"patient-1","occurredAt":"2026-12-01T00:00:00Z","payload":{"severity":"WARNING"}}
+            """;
+        String path = "/internal/v1/events";
+        mvc.perform(post(path).header("X-Adhya-Service-Key", "invalid")
+                .contentType(MediaType.APPLICATION_JSON).content(event))
+            .andExpect(status().isForbidden());
+        assertThat(db.queryForObject("SELECT count(*) FROM processed_event", Integer.class)).isZero();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(post(path).header("X-Adhya-Service-Key", testServiceKey)
+                    .contentType(MediaType.APPLICATION_JSON).content(event))
+                .andExpect(status().isAccepted());
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM processed_event", Integer.class)).isOne();
+        assertThat(db.queryForObject("SELECT count(*) FROM operational_alert WHERE patient_id='patient-1' AND severity='WARNING'",
+            Integer.class)).isOne();
     }
 
     private MvcResult postAppointment(String body, String key) throws Exception {
